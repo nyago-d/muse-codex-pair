@@ -3,7 +3,9 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { realpathSync } from 'node:fs'
-import { isAbsolute, relative, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { contains } from './config.ts'
 
 const outputSchema = {
   type: 'object', additionalProperties: false, required: ['action', 'text'],
@@ -27,6 +29,7 @@ function instructions(write: boolean) {
 interface CodexOptions {
   cwd: string
   write?: boolean
+  configPath?: string
   command?: string
   args?: string[]
   timeout?: number
@@ -60,6 +63,7 @@ interface RpcMessage {
 export class Codex {
   cwd: string
   write: boolean
+  configPath?: string
   command: string
   args: string[]
   timeout: number
@@ -71,10 +75,11 @@ export class Codex {
   turn?: TurnState | null
   thread?: string | null
   initial?: ModelSelection
-  constructor({cwd, write=false, command=process.env.PAIR_CODEX || (process.platform === 'win32' ? 'codex.exe' : 'codex'),
+  constructor({cwd, write=false, configPath, command=process.env.PAIR_CODEX || (process.platform === 'win32' ? 'codex.exe' : 'codex'),
                args=['app-server','--listen','stdio://'], timeout=300000,env=process.env}: CodexOptions) {
     this.cwd=cwd
     this.write=write
+    this.configPath=configPath
     this.command=command
     this.args=args
     this.timeout=timeout
@@ -159,9 +164,13 @@ export class Codex {
         r.approvalPolicy !== 'never') throw new Error('Codex のスレッド、作業場所または権限が一致しません。')
     if (this.write) {
       const roots = r.sandbox.writableRoots
+      const cwd = realpathSync(this.cwd)
+      const memories = join(realpathSync(this.env.CODEX_HOME || join(homedir(),'.codex')),'memories')
+      const config = this.configPath && realpathSync(this.configPath)
       if (r.sandbox.networkAccess !== false || !Array.isArray(roots) || roots.some((root: string)=>{
-        const child=relative(realpathSync(this.cwd),realpathSync(root))
-        return isAbsolute(child) || child==='..' || child.startsWith('..'+sep)
+        const actual=realpathSync(root)
+        if (config && contains(actual,config)) return true
+        return actual!==memories && !contains(cwd,actual)
       })) throw new Error('Codex の書き込み範囲またはネットワーク設定が一致しません。')
     }
     const attachedId: string = r.thread.id

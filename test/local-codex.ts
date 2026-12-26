@@ -70,12 +70,6 @@ try {
   console.log('OK: 再起動後も前回の発言と返答を保持')
   if (process.platform==='darwin') {
     const editor=new Codex({cwd,env,write:true,timeout:20000})
-    const request=editor.request.bind(editor)
-    editor.request=async (method,params)=>{
-      const result=await request(method,params)
-      if (method==='thread/resume') console.log('sandbox',JSON.stringify(result.sandbox))
-      return result
-    }
     try {
       await editor.open()
       assert.equal(await editor.attach(thread),thread)

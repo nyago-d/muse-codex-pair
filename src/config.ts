@@ -13,7 +13,7 @@ export interface BridgeConfig {
   write: boolean
 }
 
-function contains(root: string, path: string) {
+export function contains(root: string, path: string) {
   const child=relative(root,path)
   return child==='' || (child!=='..' && !child.startsWith('..'+sep) && !isAbsolute(child))
 }

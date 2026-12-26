@@ -136,7 +136,7 @@ async function runRoom({session,cwd}: RoomConfig, write: boolean, waitForJoin: b
   const stateId=waitForJoin?sha(session+'\0'+cwd):sha(session)
   const store = loadRoom(join(home,stateId+'.json'),session,cwd)
   const {state:s,save} = store
-  const codex = new Codex({cwd,write})
+  const codex = new Codex({cwd,write,configPath:waitForJoin?configPath:undefined})
   const device = sha((await loadCredentials(credentials)).deviceId)
   if (s.device && s.device!==device) throw new Error('登録時と異なるペアリングです。')
   s.device=device
