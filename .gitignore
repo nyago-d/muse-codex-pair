@@ -1,0 +1,16 @@
+# Dependencies and generated files
+node_modules/
+*.zip
+.DS_Store
+__pycache__/
+
+# Local credentials, configuration and conversation data
+.pair/
+.muse-codex-pair/
+config.json
+.env
+.env.*
+sdk_token
+pairing.json
+*.pem
+*.key

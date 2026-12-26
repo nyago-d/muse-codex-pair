@@ -1,0 +1,25 @@
+{
+  "name": "muse-codex-pair",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "doctor": "node src/bridge.ts doctor",
+    "pair": "node src/bridge.ts pair",
+    "start": "node src/bridge.ts start",
+    "test": "node --test test/bridge.test.ts",
+    "test:integration": "node test/local-codex.ts",
+    "typecheck": "tsc --noEmit",
+    "join": "node src/bridge.ts join"
+  },
+  "dependencies": {
+    "muse-client": "0.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  }
+}
