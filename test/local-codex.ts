@@ -90,8 +90,10 @@ try {
         const input=JSON.stringify(requests.at(-1)!.input)
         assert.match(input,write?/編集・テスト可/:/調査と相談のみ/)
         assert.doesNotMatch(input,write?/調査と相談のみ/:/編集・テスト可/)
-        if (changed) assert.doesNotMatch(input,/相談1|検証0/)
-        else assert.match(input,/検証0/)
+        assert.match(input,new RegExp('検証'+i))
+        assert.doesNotMatch(input,/相談1/)
+        if (i===1) assert.match(input,/検証0/)
+        if (i===2) assert.doesNotMatch(input,/検証0|検証1/)
         console.log('OK: '+(write?'編集可能':'読み取り専用')+' / '+(changed?'新規':'再開')+' / 指示文を確認')
       } finally { codex.close() }
     }
