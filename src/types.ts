@@ -18,6 +18,8 @@ export interface RoomState {
   session: string
   cwd?: string
   thread?: string | null
+  threadWrite?: boolean
+  threadNotice?: string
   seen: string[]
   queue: Message[]
   credits: number

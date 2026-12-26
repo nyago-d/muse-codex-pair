@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { Codex } from '../src/codex.ts'
 import { loadConfig, prepareRoom } from '../src/config.ts'
+import { loadRoom, Room } from '../src/room.ts'
 
 const home = realpathSync(mkdtempSync(join(tmpdir(),'muse-codex-test-')))
 const cwd = join(home,'project')
@@ -69,13 +70,32 @@ try {
   assert.equal(requests[1].model,'gpt-5.4')
   console.log('OK: 再起動後も前回の発言と返答を保持')
   if (process.platform==='darwin') {
-    const editor=new Codex({cwd,env,write:true,timeout:20000})
-    try {
-      await editor.open()
-      assert.equal(await editor.attach(thread),thread)
-      console.log('OK: workspace-write で同じスレッドを再開')
-    } finally { editor.close() }
-    checkMacSandbox(editor.command)
+    const load=()=>loadRoom(join(home,'room.json'),'side',cwd)
+    const store=load()
+    store.state.thread=thread
+    store.state.threadWrite=false
+    store.save()
+    for (const [i,write] of [true,true,false].entries()) {
+      const codex=new Codex({cwd,env,write,timeout:20000})
+      try {
+        await codex.open()
+        const room=new Room({...load(),codex})
+        room.accept({id:'join'+i,from:'user',text:'/codex join'})
+        await room.step(()=>({async sendMessage(){return {messageId:'ack'+i}}}))
+        const changed=thread!==room.state.thread
+        assert.equal(changed,i!==1)
+        thread=room.state.thread!
+        room.accept({id:'msg'+i,from:'user',text:'検証'+i})
+        await room.step(()=>null)
+        const input=JSON.stringify(requests.at(-1)!.input)
+        assert.match(input,write?/編集・テスト可/:/調査と相談のみ/)
+        assert.doesNotMatch(input,write?/調査と相談のみ/:/編集・テスト可/)
+        if (changed) assert.doesNotMatch(input,/相談1|検証0/)
+        else assert.match(input,/検証0/)
+        console.log('OK: '+(write?'編集可能':'読み取り専用')+' / '+(changed?'新規':'再開')+' / 指示文を確認')
+      } finally { codex.close() }
+    }
+    checkMacSandbox(new Codex({cwd}).command)
   }
 } finally { server.close();server.closeAllConnections() }
 

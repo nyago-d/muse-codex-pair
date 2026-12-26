@@ -165,12 +165,13 @@ export class Codex {
     if (this.write) {
       const roots = r.sandbox.writableRoots
       const cwd = realpathSync(this.cwd)
-      const memories = join(realpathSync(this.env.CODEX_HOME || join(homedir(),'.codex')),'memories')
       const config = this.configPath && realpathSync(this.configPath)
       if (r.sandbox.networkAccess !== false || !Array.isArray(roots) || roots.some((root: string)=>{
         const actual=realpathSync(root)
         if (config && contains(actual,config)) return true
-        return actual!==memories && !contains(cwd,actual)
+        if (contains(cwd,actual)) return false
+        const memories = join(realpathSync(this.env.CODEX_HOME || join(homedir(),'.codex')),'memories')
+        return actual!==memories
       })) throw new Error('Codex の書き込み範囲またはネットワーク設定が一致しません。')
     }
     const attachedId: string = r.thread.id

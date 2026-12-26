@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Room,Messages,loadRoom,recover } from '../src/room.ts'
 import { live } from '../src/live.ts'
+import { Codex } from '../src/codex.ts'
 import { inspectConfig, loadConfig, prepareRoom } from '../src/config.ts'
 import { serveJoin, requestJoin, requestStop } from '../src/control.ts'
 
@@ -47,6 +48,58 @@ test('コマンドで会話を区切り、同じ部屋の再起動後も選択�
   assert.match(sent[2],/first.*low/)
   assert.match(sent[4],/first.*low/)
   assert.equal(calls.length,2)
+})
+
+test('権限が変わる場合だけ新しい指示でスレッドを開始し、参加時に通知する',async()=>{
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'pair-mode-')))
+  const load=()=>loadRoom(join(dir,'state.json'),'side',dir)
+  const sent:string[]=[]
+  const logs:string[]=[]
+  let created=0
+  for (const [i,write] of [false,true,true,false,false].entries()) {
+    const codex=new Codex({cwd:dir,write})
+    const old=load().state.thread
+    const change=i>0 && write!==load().state.threadWrite
+    codex.request=async(method,params)=>{
+      assert.equal(method,old && !change?'thread/resume':'thread/start')
+      assert.equal(params.threadId,change?undefined:old??undefined)
+      assert.match(String(params.developerInstructions),write?/編集・テスト可/:/調査と相談のみ/)
+      assert.doesNotMatch(String(params.developerInstructions),write?/調査と相談のみ/:/編集・テスト可/)
+      return {thread:{id:params.threadId??'thread-'+ ++created},cwd:dir,approvalPolicy:'never',
+        sandbox:{type:write?'workspaceWrite':'readOnly',networkAccess:false,writableRoots:[]}}
+    }
+    const room=new Room({...load(),codex,log:line=>logs.push(line)})
+    room.accept(user(String(i),'/codex join'))
+    await room.step(()=>({async sendMessage(body){sent.push(body);return {messageId:'ack'+i}}}))
+    assert.equal(load().state.threadWrite,write)
+    assert.equal(load().state.thread,change||!old?'thread-'+created:old)
+    assert.equal(sent[i].includes('以前の会話は引き継がれません'),change)
+  }
+  assert.equal(created,3)
+  assert.equal(logs.filter(line=>line.includes('権限が変更されたため')).length,2)
+})
+
+test('旧版の権限未記録スレッドは一度だけ作り直し、モデル設定を維持する',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'pair-legacy-'))
+  const load=()=>loadRoom(join(dir,'state.json'),'side',dir)
+  const store=load()
+  store.state.thread='legacy'
+  store.state.selection={model:'first',effort:'low'}
+  store.save()
+  for (const i of [0,1]) {
+    const room=make(undefined,load())
+    room.codex.attach=async id=>{
+      assert.equal(id,i===0?null:'new')
+      return room.codex.thread='new'
+    }
+    room.accept(user(String(i),'/codex join'))
+    await room.step(()=>({async sendMessage(body){
+      assert.equal(body.includes('以前の権限が未記録'),i===0)
+      return {messageId:'ack'+i}
+    }}))
+    assert.equal(load().state.threadWrite,false)
+    assert.deepEqual(load().state.selection,store.state.selection)
+  }
 })
 
 test('未対応のモデルや強度、Museからのコマンドでは設定を変更しない',async()=>{

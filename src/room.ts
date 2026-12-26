@@ -56,6 +56,24 @@ export class Room {
     this.log=log
   }
 
+  private async ensureThread() {
+    if (this.codex.thread) return
+    const s=this.state
+    const write=this.codex.write===true
+    const replace=!!s.thread && s.threadWrite!==write
+    const thread=await this.codex.attach(replace ? null : s.thread)
+    if (!thread) throw new Error('Codex のスレッドを取得できません。')
+    if (replace) {
+      const reason=s.threadWrite===undefined ? '以前の権限が未記録のため' : '権限が変更されたため'
+      s.threadNotice=reason+'、新しいCodexスレッドを開始しました。以前の会話は引き継がれません。'
+      s.credits=0
+      this.log(s.threadNotice)
+    }
+    s.thread=thread
+    s.threadWrite=write
+    this.save()
+  }
+
   accept(message: Message | undefined) {
     const s = this.state
     if (!message || s.seen.includes(message.id)) return false
@@ -87,9 +105,7 @@ export class Room {
     if (s.uncertain || s.active) throw new Error('前回の処理結果が不明です。回復手順を確認してください。')
     if (!s.outgoing) {
       if (!s.queue.length) return
-      if (!this.codex.thread) {
-        await this.codex.attach(s.thread)
-      }
+      await this.ensureThread()
       const boundary=s.queue.findIndex(isCommand)
       let text
       if (boundary===0) {
@@ -98,7 +114,6 @@ export class Room {
       } else {
         const batch = s.queue.slice(0,boundary<0?8:Math.min(8,boundary))
         if (batch.some(m=>m.from==='user')) s.credits = 2
-        s.thread=this.codex.thread
         s.active = batch.length
         this.save()
         text = await this.codex.ask(batch,s.selection)
@@ -108,7 +123,9 @@ export class Room {
         s.active = 0
       }
       if (text && (boundary===0 || s.credits > 0)) {
-        s.outgoing = {createdAt:new Date().toISOString(),body:'[Codex] '+text}
+        const notice=s.threadNotice ? '\n'+s.threadNotice : ''
+        s.outgoing = {createdAt:new Date().toISOString(),body:'[Codex] '+text+notice}
+        delete s.threadNotice
         if (boundary!==0) s.credits--
       } else this.log(text?'連続投稿を抑制しました。':'Codex は聞き手に回りました。')
       this.save()
