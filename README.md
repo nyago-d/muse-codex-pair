@@ -192,13 +192,15 @@ npm start
 
 ## 開発・テスト
 
+[GitHub Actions](https://github.com/nyago-d/muse-codex-pair/actions/workflows/ci.yml) は `main` への push とプルリクエストで、macOS 上の Node.js 22.18.0 と 26 系を使って型チェックと通常のテストを実行します。
+
 ```sh
 npm run typecheck
 npm test
 npm run test:integration
 ```
 
-後者はインストール済みの Codex App Server とローカルの模擬モデルを使い、スレッドの継続を確認します。
+`npm run test:integration` はインストール済みの Codex App Server とローカルの模擬モデルを使い、スレッドの継続を確認します。
 
 ## 依存関係
 
