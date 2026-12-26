@@ -10,6 +10,7 @@
     "doctor": "node src/bridge.ts doctor",
     "pair": "node src/bridge.ts pair",
     "start": "node src/bridge.ts start",
+    "stop": "node src/bridge.ts stop",
     "test": "node --test test/bridge.test.ts",
     "test:integration": "node test/local-codex.ts",
     "typecheck": "tsc --noEmit",

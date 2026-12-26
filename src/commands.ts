@@ -18,12 +18,13 @@ export async function command(s: RoomState, codex: CodexSession) {
   const text = s.queue[0].text.trim()
   const [,op='status',arg,level,extra] = text.split(/\s+/)
   if (extra || /[\r\n]/.test(text)) return help
-  if (op==='join' && !arg) return 'Codex が参加しました。相談を始めましょう。'
+  const access = '権限 '+(codex.write?'編集可能':'読み取り専用')+'\n作業フォルダ '+(s.cwd ?? '未設定')
+  if (op==='join' && !arg) return 'Codex が参加しました。相談を始めましょう。\n'+access
   const current = s.selection ?? codex.initial
   if (!current) throw new Error('Codex の初期設定を取得できません。')
   const describe = (cfg: ModelSelection) => cfg.model+' / 推論強度 '+(cfg.effort ?? '既定')
   if ((op==='status'||op==='model') && !arg)
-    return 'この部屋の設定　'+describe(current)+'\n'+help
+    return 'この部屋の設定　'+describe(current)+'\n'+access+'\n'+help
   if (!['model','effort','models','reset'].includes(op)) return help
   if (op==='effort' && (!arg || level) || ['models','reset'].includes(op) && arg) return help
   let models

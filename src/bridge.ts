@@ -9,8 +9,8 @@ import { createHash } from 'node:crypto'
 import { pairMacOS } from 'muse-client/pairing'
 import { loadCredentials } from 'muse-client/credentials'
 import { Codex } from './codex.ts'
-import { loadConfig, validSession, prepareRoom } from './config.ts'
-import { serveJoin, requestJoin } from './control.ts'
+import { inspectConfig, loadConfig, validSession, prepareRoom } from './config.ts'
+import { serveJoin, requestJoin, requestStop } from './control.ts'
 import type { RoomConfig } from './config.ts'
 import type { MuseTransport } from './types.ts'
 import { live,connect } from './live.ts'
@@ -21,6 +21,7 @@ const {positionals:[action,argument],values} = parseArgs({allowPositionals:true,
 }})
 const home = join(homedir(),'.muse-codex-pair')
 const credentials = join(home,'device')
+const configPath = resolve(values.config ?? join(home,'config.json'))
 const controller = new AbortController()
 const {signal} = controller
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -82,6 +83,7 @@ function login(codex: Codex) {
 async function doctor() {
   const codex = new Codex({cwd:process.cwd()})
   console.log('Node',process.version,process.platform)
+  for (const line of inspectConfig(configPath)) console.log(line)
   try {
     login(codex)
     const result = await codex.open()
@@ -152,8 +154,7 @@ async function runRoom({session,cwd}: RoomConfig, waitForJoin: boolean,
 }
 
 async function start() {
-  const path = resolve(values.config ?? join(home,'config.json'))
-  const config = !values.session && !values.cwd ? loadConfig(path) : undefined
+  const config = !values.session && !values.cwd ? loadConfig(configPath) : undefined
   if (values.config && !config) throw new Error('設定ファイルが見つかりません。')
   if (config) {
     validateFolder(config.workspace)
@@ -163,7 +164,6 @@ async function start() {
       throw new Error('編集を許可せず終了しました。')
     const dial=sharedDial()
     const active=new Map<string,{cwd: string; task: Promise<void>; join?: () => void}>()
-    console.log('参加受付中。作業ルート '+config.workspace)
     await serveJoin(home,signal,session=>{
       if (signal.aborted) throw new Error('中継が終了しています。')
       const existing=active.get(session)
@@ -178,7 +178,7 @@ async function start() {
         console.error('['+session+'] 停止:',String(error instanceof Error?error.message:error).replace(/mgst_\S+/g,'[redacted]'))
       }).finally(()=>active.delete(session))
       return '参加を受け付けました。作業フォルダ: '+room.cwd
-    })
+    },()=>console.log('参加受付中。作業ルート '+config.workspace),()=>controller.abort())
     await Promise.allSettled([...active.values()].map(entry=>entry.task))
     return
   }
@@ -199,10 +199,14 @@ async function start() {
 
 async function main() {
   if (values.help || !action) {
-    console.log('node src/bridge.ts doctor | pair | join ROOM_ID | start [--config PATH] [--session ID] [--cwd PATH] [--write] [--recover skip|retry]')
+    console.log('node src/bridge.ts doctor | pair | join ROOM_ID | stop | start [--config PATH] [--session ID] [--cwd PATH] [--write] [--recover skip|retry]')
     return
   }
   if (action==='doctor') return doctor()
+  if (action==='stop') {
+    console.log(await requestStop(home))
+    return
+  }
   if (action==='join') {
     console.log(await requestJoin(home,values.session??argument??''))
     return

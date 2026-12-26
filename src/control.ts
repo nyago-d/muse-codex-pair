@@ -14,7 +14,7 @@ function errorText(error: unknown) {
   return String(error instanceof Error ? error.message : error).replace(/mgst_\S+/g,'[redacted]')
 }
 
-export async function serveJoin(directory: string, signal: AbortSignal, joinRoom: (session: string) => string, onReady=()=>{}) {
+export async function serveJoin(directory: string, signal: AbortSignal, joinRoom: (session: string) => string, onReady=()=>{}, onStop?: () => void) {
   const address=controlAddress(directory)
   if (process.platform!=='win32' && existsSync(address)) {
     if (!lstatSync(address).isSocket()) throw new Error('制御ソケットのパスを確認してください。')
@@ -32,6 +32,10 @@ export async function serveJoin(directory: string, signal: AbortSignal, joinRoom
       socket.removeAllListeners('data')
       const session=data.split('\n')[0].trim()
       try {
+        if (session==='!stop' && onStop) {
+          socket.end(JSON.stringify({ok:true,message:'常駐ブリッジに停止を要求しました。'})+'\n',onStop)
+          return
+        }
         if (!validSession(session)) throw new Error('部屋 ID が不正です。')
         socket.end(JSON.stringify({ok:true,message:joinRoom(session)})+'\n')
       } catch (error) {
@@ -53,16 +57,28 @@ export async function serveJoin(directory: string, signal: AbortSignal, joinRoom
 
 export async function requestJoin(directory: string, session: string) {
   if (!validSession(session)) throw new Error('既存のサイドチャット ID を指定してください。')
+  return request(directory,session)
+}
+
+export async function requestStop(directory: string) {
+  return request(directory,'!stop')
+}
+
+function request(directory: string, command: string) {
   return new Promise<string>((done,reject)=>{
     const socket=createConnection(controlAddress(directory))
     socket.setEncoding('utf8')
-    socket.setTimeout(5000,()=>socket.destroy(new Error('参加受付がタイムアウトしました。')))
-    socket.once('connect',()=>socket.write(session+'\n'))
-    socket.once('error',reject)
+    socket.setTimeout(5000,()=>socket.destroy(new Error('ブリッジの応答がタイムアウトしました。')))
+    socket.once('connect',()=>socket.write(command+'\n'))
+    socket.once('error',(error: NodeJS.ErrnoException)=>{
+      if (error.code==='ENOENT' || error.code==='ECONNREFUSED')
+        reject(new Error('常駐ブリッジに接続できません。起動状態を確認してください。'))
+      else reject(error)
+    })
     let data=''
     socket.on('data',chunk=>{
       data+=chunk
-      if (data.length>4096) socket.destroy(new Error('参加受付の応答が不正です。'))
+      if (data.length>4096) socket.destroy(new Error('ブリッジの応答が不正です。'))
     })
     socket.once('end',()=>{
       try {

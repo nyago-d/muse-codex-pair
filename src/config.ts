@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync, mkdirSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, mkdirSync } from 'node:fs'
 import { isAbsolute, resolve, join, dirname, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 
@@ -28,13 +28,33 @@ export function loadConfig(path: string): BridgeConfig | undefined {
 
 export function prepareRoom(workspace: string, session: string): RoomConfig {
   if (!validSession(session)) throw new Error('既存のサイドチャット ID を確認してください。')
+  const root=realpathSync(workspace)
   // UUIDs are kept verbatim; encode characters that cannot be folder names on every platform.
   const encoded=encodeURIComponent(session)
   const name=encoded.length>240?'id-'+createHash('sha256').update(session).digest('hex'):encoded
-  const path=join(workspace,name)
+  const path=join(root,name)
   mkdirSync(path,{recursive:true,mode:0o700})
   const cwd=realpathSync(path)
-  if (dirname(cwd)!==workspace || basename(cwd)!==name || !statSync(cwd).isDirectory())
+  if (dirname(cwd)!==root || basename(cwd)!==name || !statSync(cwd).isDirectory())
     throw new Error('作業ルート直下に部屋専用のフォルダを用意できません。')
   return {session,cwd}
+}
+
+export function inspectConfig(path: string) {
+  if (!existsSync(path)) return ['設定ファイル なし '+path, '作業ルート 未設定（手動起動）']
+  const lines=['設定ファイル あり '+path]
+  let workspace: string
+  try {
+    workspace=loadConfig(path)!.workspace
+  } catch (error) {
+    const cause=error as NodeJS.ErrnoException
+    const reason=cause.code==='ENOENT'?cause.path+' が存在しません':cause instanceof SyntaxError?'JSONの形式が不正です':cause.message
+    return [...lines,'作業ルート 確認失敗 '+reason]
+  }
+  try {
+    accessSync(workspace,constants.W_OK | constants.X_OK)
+    return [...lines,'作業ルート '+workspace+' / 存在あり・書き込み可能']
+  } catch {
+    return [...lines,'作業ルート '+workspace+' / 存在あり・書き込み不可']
+  }
 }

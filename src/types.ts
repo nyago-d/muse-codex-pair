@@ -27,7 +27,7 @@ export interface RoomState {
   selection?: ModelSelection
   original?: ModelSelection
   active?: number
-  outgoing?: { tag: string; body: string } | null
+  outgoing?: { body: string; createdAt?: string; tag?: string } | null
   uncertain?: boolean
 }
 
@@ -37,6 +37,7 @@ export interface RoomStore {
 }
 
 export interface CodexSession {
+  readonly write?: boolean
   thread?: string | null
   turn?: { id?: string } | null
   initial?: ModelSelection

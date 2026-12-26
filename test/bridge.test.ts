@@ -1,14 +1,14 @@
 import type { Message, ChatEvent, ModelSelection, CodexSession, RoomStore, MuseTransport } from '../src/types.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Room,Messages,loadRoom,recover } from '../src/room.ts'
 import { live } from '../src/live.ts'
-import { loadConfig, prepareRoom } from '../src/config.ts'
-import { serveJoin, requestJoin } from '../src/control.ts'
+import { inspectConfig, loadConfig, prepareRoom } from '../src/config.ts'
+import { serveJoin, requestJoin, requestStop } from '../src/control.ts'
 
 const evt=(event: string,p: Record<string, unknown>,session_id='side'): ChatEvent=>({event,payload:{message_id:'m1',session_id,...p}})
 const user=(id: string,text='条件'): Message=>({from:'user',id,text})
@@ -101,6 +101,8 @@ test('送信確認前後に戻った投稿を本文とIDで抑制し、人の発
   room.accept(user('u'))
   const link={async sendMessage(text: string,{sessionId}: {sessionId: string}){
     assert.equal(sessionId,'side')
+    assert.equal(text,'[Codex] 相談です')
+    assert.equal(room.accept(user('old','[Codex #0123456789ab] 旧形式')),false)
     assert.equal(room.accept(user('echo',text)),false)
     room.accept(user('own','整形済みの本文'))
     room.accept(user('real','新しい条件'))
@@ -262,7 +264,46 @@ test('設定ファイルの作業ルートに部屋 ID ごとのフォルダを�
   assert.throws(()=>prepareRoom(workspace,'../escape'),/ID/)
 })
 
-test('起動後のローカル参加コマンドで部屋を登録する',{timeout:3000},async()=>{
+test('作業ルートの別名を解決し、ルート外を指す部屋のリンクは拒否する',()=>{
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'pair-root-')))
+  const root=mkdtempSync(join(dir,'workspace-'))
+  const alias=join(dir,'alias')
+  const linkType=process.platform==='win32'?'junction':'dir'
+  symlinkSync(root,alias,linkType)
+  assert.equal(prepareRoom(alias,'side-one').cwd,join(root,'side-one'))
+  symlinkSync(dir,join(root,'side-two'),linkType)
+  assert.throws(()=>prepareRoom(alias,'side-two'),/直下/)
+})
+
+test('doctor 用の設定確認は未設定、存在しないルート、書き込み可能なルートを区別する',()=>{
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'pair-doctor-')))
+  const path=join(dir,'config.json')
+  assert.match(inspectConfig(path)[0],/なし/)
+  writeFileSync(path,JSON.stringify({workspace:join(dir,'missing')}))
+  assert.match(inspectConfig(path)[1],/存在しません/)
+  writeFileSync(path,JSON.stringify({workspace:dir}))
+  assert.ok(inspectConfig(path)[1].includes(dir))
+  assert.match(inspectConfig(path)[1],/書き込み可能/)
+})
+
+test('参加投稿と /codex は現在の権限と作業フォルダを表示する',async()=>{
+  for (const write of [true,false]) {
+    const room=make()
+    room.state.cwd=tmpdir()
+    Object.assign(room.codex,{write,initial:{model:'first'}})
+    for (const cmd of ['/codex join','/codex']) {
+      room.accept(user(cmd,cmd))
+      await room.step(()=>({async sendMessage(body){
+        assert.ok(body.startsWith('[Codex] '))
+        assert.ok(body.includes('権限 '+(write?'編集可能':'読み取り専用')))
+        assert.ok(body.includes('作業フォルダ '+tmpdir()))
+        return {messageId:'ack'+cmd}
+      }}))
+    }
+  }
+})
+
+test('起動後のローカル参加コマンドで部屋を登録し、停止要求を受け付ける',{timeout:3000},async()=>{
   const dir=mkdtempSync(join(tmpdir(),'pair-control-'))
   const controller=new AbortController()
   const ready=Promise.withResolvers<void>()
@@ -270,12 +311,15 @@ test('起動後のローカル参加コマンドで部屋を登録する',{timeo
   const server=serveJoin(dir,controller.signal,session=>{
     received.push(session)
     return prepareRoom(dir,session).cwd
-  },()=>ready.resolve())
+  },()=>ready.resolve(),()=>controller.abort())
   try {
     await ready.promise
-    assert.equal(await requestJoin(dir,'side-one'),join(dir,'side-one'))
-    assert.equal(await requestJoin(dir,'side-two'),join(dir,'side-two'))
+    assert.equal(await requestJoin(dir,'side-one'),join(realpathSync(dir),'side-one'))
+    assert.equal(await requestJoin(dir,'side-two'),join(realpathSync(dir),'side-two'))
     assert.deepEqual(received,['side-one','side-two'])
+    assert.match(await requestStop(dir),/停止/)
+    await server
+    assert.ok(controller.signal.aborted)
   } finally { controller.abort();await server }
 })
 

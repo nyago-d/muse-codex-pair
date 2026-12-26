@@ -1,6 +1,5 @@
 import { transcriptText } from 'muse-client'
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
 import type { Message, RoomState, RoomStore, CodexSession, ChatEvent, MuseTransport } from './types.ts'
 import { command, isCommand } from './commands.ts'
 
@@ -61,7 +60,7 @@ export class Room {
     const s = this.state
     if (!message || s.seen.includes(message.id)) return false
     // Marked posts may echo even before the Link acknowledgement arrives.
-    if (message.from==='user' && /^\[Codex #[0-9a-f]{12}\]/.test(message.text.trimStart())) return false
+    if (message.from==='user' && /^\[Codex(?: #[0-9a-f]{12})?\]/.test(message.text.trimStart())) return false
     if (s.queue.length>=100) throw new Error('未処理の発言が100件に達しました。')
     s.seen = [...s.seen.slice(-2047),message.id]
     s.queue.push(message)
@@ -109,8 +108,7 @@ export class Room {
         s.active = 0
       }
       if (text && (boundary===0 || s.credits > 0)) {
-        const tag = randomBytes(6).toString('hex')
-        s.outgoing = {tag,body:'[Codex #'+tag+'] '+text}
+        s.outgoing = {createdAt:new Date().toISOString(),body:'[Codex] '+text}
         if (boundary!==0) s.credits--
       } else this.log(text?'連続投稿を抑制しました。':'Codex は聞き手に回りました。')
       this.save()
@@ -126,7 +124,7 @@ export class Room {
     s.seen = [...s.seen.slice(-2047),ack.messageId]
     // A normalized echo may already be queued; discard it before the next turn.
     s.queue = s.queue.filter(m=>m.id!==ack.messageId)
-    this.log('Codex 投稿済み #'+s.outgoing.tag)
+    this.log('Codex 投稿済み '+new Date().toISOString())
     s.outgoing = null
     s.uncertain = false
     this.save()
@@ -136,7 +134,8 @@ export class Room {
 export function recover({state:s,save}: RoomStore, decision?: string) {
   if (!s.uncertain && !s.active) return
   if (!['retry','skip'].includes(decision ?? '')) {
-    const target = s.uncertain ? 'Muse 投稿 #'+s.outgoing?.tag : 'Codex 処理 '+s.active+'件'
+    const reference = s.outgoing?.createdAt ?? (s.outgoing?.tag ? '#'+s.outgoing.tag : '')
+    const target = s.uncertain ? 'Muse 投稿 '+reference : 'Codex 処理 '+s.active+'件'
     throw new Error(target+' の結果が不明です。履歴と変更を確認し、--recover skip または --recover retry を指定してください。')
   }
   if (decision==='skip') {
