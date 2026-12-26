@@ -1,1 +1,4 @@
-{"workspace": "/Users/yourname/muse-workspace"}
+{
+  "workspace": "/Users/yourname/muse-workspace",
+  "write": false
+}

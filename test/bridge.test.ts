@@ -264,6 +264,22 @@ test('設定ファイルの作業ルートに部屋 ID ごとのフォルダを�
   assert.throws(()=>prepareRoom(workspace,'../escape'),/ID/)
 })
 
+test('常駐の編集は明示的な true のみ許可し、作業ルート内の設定は拒否する',()=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'pair-write-')))
+  const path=join(root,'config.json')
+  for (const write of [undefined,false]) {
+    writeFileSync(path,JSON.stringify({workspace:root,write}))
+    assert.equal(loadConfig(path)?.write,false)
+  }
+  writeFileSync(path,JSON.stringify({workspace:root,write:'true'}))
+  assert.throws(()=>loadConfig(path),/true または false/)
+  writeFileSync(path,JSON.stringify({workspace:root,write:true}))
+  assert.throws(()=>loadConfig(path),/作業ルートの外/)
+  const alias=join(root,'alias')
+  symlinkSync(root,alias,process.platform==='win32'?'junction':'dir')
+  assert.throws(()=>loadConfig(join(alias,'config.json')),/作業ルートの外/)
+})
+
 test('作業ルートの別名を解決し、ルート外を指す部屋のリンクは拒否する',()=>{
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'pair-root-')))
   const root=mkdtempSync(join(dir,'workspace-'))
@@ -282,8 +298,10 @@ test('doctor 用の設定確認は未設定、存在しないルート、書き�
   writeFileSync(path,JSON.stringify({workspace:join(dir,'missing')}))
   assert.match(inspectConfig(path)[1],/存在しません/)
   writeFileSync(path,JSON.stringify({workspace:dir}))
-  assert.ok(inspectConfig(path)[1].includes(dir))
-  assert.match(inspectConfig(path)[1],/書き込み可能/)
+  const output=inspectConfig(path).join('\n')
+  assert.ok(output.includes(dir))
+  assert.match(output,/書き込み可能/)
+  assert.match(output,/読み取り専用/)
 })
 
 test('参加投稿と /codex は現在の権限と作業フォルダを表示する',async()=>{

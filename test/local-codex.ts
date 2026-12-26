@@ -1,10 +1,12 @@
 /** Offline integration test with synthetic messages and a loopback model. */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { Codex } from '../src/codex.ts'
+import { loadConfig, prepareRoom } from '../src/config.ts'
 
 const home = realpathSync(mkdtempSync(join(tmpdir(),'muse-codex-test-')))
 const cwd = join(home,'project')
@@ -66,4 +68,36 @@ try {
   assert.equal(requests[1].reasoning.effort,'high')
   assert.equal(requests[1].model,'gpt-5.4')
   console.log('OK: 再起動後も前回の発言と返答を保持')
+  if (process.platform==='darwin') {
+    const editor=new Codex({cwd,env,write:true,timeout:20000})
+    try {
+      await editor.open()
+      assert.equal(await editor.attach(thread),thread)
+      console.log('OK: workspace-write で同じスレッドを再開')
+    } finally { editor.close() }
+    checkMacSandbox(editor.command)
+  }
 } finally { server.close();server.closeAllConnections() }
+
+function checkMacSandbox(command: string) {
+  // Use a disposable config outside TMPDIR, which is writable in workspace-write.
+  const fixture=mkdtempSync(join(homedir(),'.muse-codex-test-'))
+  const workspace=join(fixture,'workspace')
+  mkdirSync(workspace)
+  const path=join(fixture,'config.json')
+  const original=JSON.stringify({workspace,write:true})
+  writeFileSync(path,original)
+  const config=loadConfig(path)!
+  assert.equal(config.write,true)
+  const room=prepareRoom(config.workspace,'side-test')
+  const probe=spawnSync(command,[
+    'sandbox','macos','--full-auto','--','/bin/sh','-c',
+    'printf ok > room.txt || exit 1; if printf changed > "$1"; then exit 2; fi',
+    'probe',path
+  ],{cwd:room.cwd,env,encoding:'utf8',timeout:20000})
+  if (probe.error) throw probe.error
+  assert.equal(probe.status,0,probe.stderr)
+  assert.equal(readFileSync(join(room.cwd,'room.txt'),'utf8'),'ok')
+  assert.equal(readFileSync(path,'utf8'),original)
+  console.log('OK: 部屋内の書き込みを許可し、設定ファイルへの書き込みを拒否')
+}

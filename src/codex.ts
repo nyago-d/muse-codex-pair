@@ -3,6 +3,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { realpathSync } from 'node:fs'
+import { isAbsolute, relative, sep } from 'node:path'
 
 const outputSchema = {
   type: 'object', additionalProperties: false, required: ['action', 'text'],
@@ -156,6 +157,13 @@ export class Codex {
         realpathSync(r.cwd) !== realpathSync(this.cwd) ||
         r.sandbox?.type !== (this.write ? 'workspaceWrite':'readOnly') || r.sandbox.networkAccess === true ||
         r.approvalPolicy !== 'never') throw new Error('Codex のスレッド、作業場所または権限が一致しません。')
+    if (this.write) {
+      const roots = r.sandbox.writableRoots
+      if (r.sandbox.networkAccess !== false || !Array.isArray(roots) || roots.some((root: string)=>{
+        const child=relative(realpathSync(this.cwd),realpathSync(root))
+        return isAbsolute(child) || child==='..' || child.startsWith('..'+sep)
+      })) throw new Error('Codex の書き込み範囲またはネットワーク設定が一致しません。')
+    }
     const attachedId: string = r.thread.id
     this.thread = attachedId
     this.initial = {model:r.model,effort:r.reasoningEffort}

@@ -1,5 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, mkdirSync } from 'node:fs'
-import { isAbsolute, resolve, join, dirname, basename } from 'node:path'
+import { isAbsolute, resolve, join, dirname, basename, relative, sep } from 'node:path'
+import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 
 export interface RoomConfig {
@@ -9,21 +10,43 @@ export interface RoomConfig {
 
 export interface BridgeConfig {
   workspace: string
+  write: boolean
+}
+
+function contains(root: string, path: string) {
+  const child=relative(root,path)
+  return child==='' || (child!=='..' && !child.startsWith('..'+sep) && !isAbsolute(child))
+}
+
+function checkWriteConfig(path: string, workspace: string) {
+  const file=realpathSync(path)
+  const location=join(realpathSync(dirname(path)),basename(path))
+  if (contains(workspace,file) || contains(workspace,location))
+    throw new Error('編集を許可する設定ファイルは作業ルートの外に置いてください。')
+  if (statSync(file).nlink>1)
+    throw new Error('編集を許可する設定ファイルにハードリンクは使えません。')
+  // Codex workspace-write also allows writes to temporary directories.
+  if (process.platform==='darwin' && [tmpdir(),'/tmp'].some(root=>contains(realpathSync(root),file)))
+    throw new Error('編集を許可する設定ファイルは一時フォルダの外に置いてください。')
 }
 
 export function validSession(session: string) {
   return /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{1,255}$/.test(session) && !/^(main|default)$/i.test(session)
 }
 
-export function loadConfig(path: string): BridgeConfig | undefined {
+export function loadConfig(path: string, cliWrite=false): BridgeConfig | undefined {
   if (!existsSync(path)) return
   const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
   if (!raw || typeof raw !== 'object' || !('workspace' in raw) ||
       typeof raw.workspace !== 'string' || !isAbsolute(raw.workspace))
     throw new Error('設定ファイルの workspace に作業ルートの絶対パスを指定してください。')
+  if ('write' in raw && typeof raw.write!=='boolean')
+    throw new Error('設定ファイルの write には true または false を指定してください。')
+  const write='write' in raw && raw.write===true
   const workspace = realpathSync(resolve(raw.workspace))
   if (!statSync(workspace).isDirectory()) throw new Error('作業ルートを確認してください。')
-  return {workspace}
+  if (write || cliWrite) checkWriteConfig(path,workspace)
+  return {workspace,write}
 }
 
 export function prepareRoom(workspace: string, session: string): RoomConfig {
@@ -45,7 +68,9 @@ export function inspectConfig(path: string) {
   const lines=['設定ファイル あり '+path]
   let workspace: string
   try {
-    workspace=loadConfig(path)!.workspace
+    const config=loadConfig(path)!
+    workspace=config.workspace
+    lines.push('Codex の常駐設定 '+(config.write?'編集可能（全室）':'読み取り専用'))
   } catch (error) {
     const cause=error as NodeJS.ErrnoException
     const reason=cause.code==='ENOENT'?cause.path+' が存在しません':cause instanceof SyntaxError?'JSONの形式が不正です':cause.message

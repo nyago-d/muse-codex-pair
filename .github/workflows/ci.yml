@@ -34,3 +34,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - name: Verify Codex workspace-write on macOS
+        if: matrix.node == '26.x'
+        run: npm exec --yes --package=@openai/codex@0.125.0 --call="npm run test:integration"

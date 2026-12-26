@@ -129,20 +129,20 @@ function sharedDial() {
   }
 }
 
-async function runRoom({session,cwd}: RoomConfig, waitForJoin: boolean,
+async function runRoom({session,cwd}: RoomConfig, write: boolean, waitForJoin: boolean,
                        dial: (vm?: string | null) => Promise<MuseTransport>, onControl?: (join: () => void) => void) {
   validateFolder(cwd)
   const previous = join(home,'last.json')
   const stateId=waitForJoin?sha(session+'\0'+cwd):sha(session)
   const store = loadRoom(join(home,stateId+'.json'),session,cwd)
   const {state:s,save} = store
-  const codex = new Codex({cwd,write:!!values.write})
+  const codex = new Codex({cwd,write})
   const device = sha((await loadCredentials(credentials)).deviceId)
   if (s.device && s.device!==device) throw new Error('登録時と異なるペアリングです。')
   s.device=device
   recover(store,values.recover)
   const log = (message: string) => console.log(waitForJoin?'['+session+'] '+message:message)
-  log('作業フォルダ '+cwd+' / Codex '+(values.write?'編集可能':'読み取り専用'))
+  log('作業フォルダ '+cwd+' / Codex '+(write?'編集可能':'読み取り専用'))
   if (signal.aborted) return
   try {
     await codex.open()
@@ -154,13 +154,14 @@ async function runRoom({session,cwd}: RoomConfig, waitForJoin: boolean,
 }
 
 async function start() {
-  const config = !values.session && !values.cwd ? loadConfig(configPath) : undefined
+  const config = !values.session && !values.cwd ? loadConfig(configPath,values.write) : undefined
   if (values.config && !config) throw new Error('設定ファイルが見つかりません。')
   if (config) {
     validateFolder(config.workspace)
     login(new Codex({cwd:config.workspace}))
     if (!existsSync(join(credentials,'pairing.json'))) await pair()
-    if (values.write && await prompt('呼び出された部屋で編集を許可する場合は WRITE > ')!=='WRITE')
+    const write=config.write || !!values.write
+    if (!config.write && values.write && await prompt('呼び出された部屋で編集を許可する場合は WRITE > ')!=='WRITE')
       throw new Error('編集を許可せず終了しました。')
     const dial=sharedDial()
     const active=new Map<string,{cwd: string; task: Promise<void>; join?: () => void}>()
@@ -174,11 +175,11 @@ async function start() {
       const room=prepareRoom(config.workspace,session)
       const entry: {cwd: string; task: Promise<void>; join?: () => void}={cwd:room.cwd,task:Promise.resolve()}
       active.set(session,entry)
-      entry.task=runRoom(room,true,dial,joinRoom=>{entry.join=joinRoom}).catch(error=>{
+      entry.task=runRoom(room,write,true,dial,joinRoom=>{entry.join=joinRoom}).catch(error=>{
         console.error('['+session+'] 停止:',String(error instanceof Error?error.message:error).replace(/mgst_\S+/g,'[redacted]'))
       }).finally(()=>active.delete(session))
       return '参加を受け付けました。作業フォルダ: '+room.cwd
-    },()=>console.log('参加受付中。作業ルート '+config.workspace),()=>controller.abort())
+    },()=>console.log('参加受付中。作業ルート '+config.workspace+' / Codex '+(write?'編集可能':'読み取り専用')),()=>controller.abort())
     await Promise.allSettled([...active.values()].map(entry=>entry.task))
     return
   }
@@ -194,7 +195,7 @@ async function start() {
   if (!existsSync(join(credentials,'pairing.json'))) await pair()
   if (values.write && await prompt('この部屋で編集を許可する場合は WRITE > ')!=='WRITE')
     throw new Error('編集を許可せず終了しました。')
-  await runRoom({session,cwd},false,sharedDial())
+  await runRoom({session,cwd},!!values.write,false,sharedDial())
 }
 
 async function main() {

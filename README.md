@@ -64,7 +64,8 @@ Codex が未ログインなら、Mac で `codex login` を実行してブラウ�
 
 ```json
 {
-  "workspace": "/Users/yourname/muse-workspace"
+  "workspace": "/Users/yourname/muse-workspace",
+  "write": false
 }
 ```
 
@@ -109,7 +110,11 @@ nohup npm start > ~/.muse-codex-pair/bridge.log 2>&1 < /dev/null &
 
 作業中のターンが終わったら、同じ Mac ユーザーでリポジトリのフォルダから `npm run stop` を実行します。停止要求を送信した後、`~/.muse-codex-pair/running.pid` がなくなったことを確認してから再起動してください。
 
-常駐起動の例は読み取り専用です。編集を許可する場合は、常駐を停止してから Mac の対話ターミナルで `npm start -- --write` を実行し、`WRITE` と入力します。設定ファイルを使う場合は、その起動中に呼び出すすべての部屋に適用されます。対話入力が必要なので、上記の `nohup` では使えません。
+常駐起動では `config.json` の `"write": true` が編集への同意になります。中継を再起動すると、上記の `nohup` でも確認入力なしで全室の Codex が各部屋のフォルダを編集できます。ネットワーク制限は維持します。省略または `false` なら読み取り専用です。変更は次の起動から有効です。
+
+編集を許可する設定ファイルは、作業ルートや一時フォルダの外に置いてください。既定の `~/.muse-codex-pair/config.json` を使えます。作業ルート内の設定ファイルは、リンク経由でも起動時に拒否します。
+
+今回の起動だけ編集を許可する場合は、Mac の対話ターミナルで `npm start -- --write` を実行し、`WRITE` と入力します。手動で部屋を指定した場合もこの確認が必要です。
 
 以前のバージョンで常駐中の場合は、次のコマンドで PID と実行内容を確認し、このブリッジの `node src/bridge.ts start` であることを確認してから `kill -TERM <PID>` を実行します。
 
@@ -200,7 +205,7 @@ npm test
 npm run test:integration
 ```
 
-`npm run test:integration` はインストール済みの Codex App Server とローカルの模擬モデルを使い、スレッドの継続を確認します。
+`npm run test:integration` はインストール済みの Codex App Server とローカルの模擬モデルを使い、スレッドの継続を確認します。macOS では編集モードでの再開と、サンドボックスによる設定ファイルの保護も検証します。CI の Node.js 26 系でこの結合テストを実行します。
 
 ## 依存関係
 
