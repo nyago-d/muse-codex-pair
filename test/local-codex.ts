@@ -75,18 +75,24 @@ try {
     store.state.thread=thread
     store.state.threadWrite=false
     store.save()
+    // A pending reply is delivered before the next queued message, even after restart.
+    let sent=0
+    const client=()=>({async sendMessage(){return {messageId:'ack'+ ++sent}}})
     for (const [i,write] of [true,true,false].entries()) {
       const codex=new Codex({cwd,env,write,timeout:20000})
       try {
         await codex.open()
         const room=new Room({...load(),codex})
         room.accept({id:'join'+i,from:'user',text:'/codex join'})
-        await room.step(()=>({async sendMessage(){return {messageId:'ack'+i}}}))
+        await room.step(client)
         const changed=thread!==room.state.thread
         assert.equal(changed,i!==1)
         thread=room.state.thread!
         room.accept({id:'msg'+i,from:'user',text:'検証'+i})
-        await room.step(()=>null)
+        await room.step(client)
+        assert.equal(room.state.outgoing,null)
+        assert.equal(room.state.queue.length,0)
+        assert.equal(requests.length,3+i)
         const input=JSON.stringify(requests.at(-1)!.input)
         assert.match(input,write?/編集・テスト可/:/調査と相談のみ/)
         assert.doesNotMatch(input,write?/調査と相談のみ/:/編集・テスト可/)
