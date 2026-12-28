@@ -7,11 +7,6 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { contains } from './config.ts'
 
-const outputSchema = {
-  type: 'object', additionalProperties: false, required: ['action', 'text'],
-  properties: { action: { type: 'string', enum: ['speak','listen'] }, text: { type: 'string' } }
-}
-
 // Resumed threads keep their original developer instructions. Send the
 // participation rules with each batch so existing rooms can keep their history.
 const participation = [
@@ -21,6 +16,11 @@ const participation = [
   'すでに結論が出ているとき、同意・お礼・完了報告・言い換えだけのときは listen と空文字を返します。',
   'その後に新しい情報や未解決の質問が出たら、再び発言できます。'
 ].join('\n')
+
+const outputSchema = {
+  type: 'object', additionalProperties: false, required: ['action', 'text'],
+  properties: { action: { type: 'string', enum: ['speak','listen'] }, text: { type: 'string' } }
+}
 
 function instructions(write: boolean) {
   return [

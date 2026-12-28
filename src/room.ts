@@ -2,7 +2,7 @@ import { transcriptText } from 'muse-client'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
 import type { Message, RoomState, RoomStore, CodexSession, ChatEvent, MuseTransport } from './types.ts'
-import { command, isCommand } from './commands.ts'
+import { command, isCommand, isJoin } from './commands.ts'
 
 const hour = 60 * 60 * 1000
 const conversationGap = 60 * 1000
@@ -133,7 +133,9 @@ export class Room {
       let text
       if (boundary===0) {
         text=await command(s,this.codex)
-        s.queue.shift()
+        const request=s.queue.shift()!
+        if (isJoin(request))
+          text+='\nMuse、気づいたことがあればいつでも相談してください。話がまとまったら、確認やお礼の往復は省きましょう。'
       } else {
         const batch = s.queue.slice(0,boundary<0?8:Math.min(8,boundary))
         if (batch.every(m=>m.from==='muse') && !this.allowMuseCall(Date.now())) {

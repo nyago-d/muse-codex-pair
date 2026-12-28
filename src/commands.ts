@@ -4,6 +4,10 @@ export function isCommand(m: Message) {
   return m.from==='user' && /^\/codex(?:\s|$)/i.test(m.text.trim())
 }
 
+export function isJoin(message: Message) {
+  return message.from==='user' && /^\/codex\s+join$/i.test(message.text.trim())
+}
+
 const help = [
   '/codex  現在の設定',
   '/codex join  購読中の部屋で離席後に再参加（常駐モード）',
@@ -19,8 +23,7 @@ export async function command(s: RoomState, codex: CodexSession) {
   const [,op='status',arg,level,extra] = text.split(/\s+/)
   if (extra || /[\r\n]/.test(text)) return help
   const access = '権限 '+(codex.write?'編集可能':'読み取り専用')+'\n作業フォルダ '+(s.cwd ?? '未設定')
-  if (op==='join' && !arg) return 'Codex が参加しました。相談を始めましょう。\n'+access+
-    '\nMuse、気づいたことがあればいつでも相談してください。話がまとまったら、確認やお礼の往復は省きましょう。'
+  if (op==='join' && !arg) return 'Codex が参加しました。相談を始めましょう。\n'+access
   const current = s.selection ?? codex.initial
   if (!current) throw new Error('Codex の初期設定を取得できません。')
   const describe = (cfg: ModelSelection) => cfg.model+' / 推論強度 '+(cfg.effort ?? '既定')
