@@ -15,29 +15,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: ${{ matrix.os }} / Node.js ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: Linux / Node.js 22.18.0
+    runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            node: '22.18.0'
-          - os: macos-15-intel
-            node: '26.x'
+    outputs:
+      macos: ${{ steps.changes.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whether macOS tests are needed
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Run macOS if the base commit is unavailable or the diff is empty.
+          macos=true
+          if [[ -n "$BASE" ]] && files=$(git diff --name-only --no-renames "$BASE" HEAD) && [[ -n "$files" ]]; then
+            if ! grep -qEv '(^docs/|[.]md$)' <<< "$files"; then
+              macos=false
+            fi
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.18.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+
+  macos:
+    name: macOS / Node.js 26.x
+    needs: linux
+    if: needs.linux.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '26.x'
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
       - name: Verify Codex workspace-write on macOS
-        if: runner.os == 'macOS'
         run: npm exec --yes --package=@openai/codex@0.125.0 --call="npm run test:integration"
