@@ -198,7 +198,7 @@ npm start
 
 ## 開発・テスト
 
-[GitHub Actions](https://github.com/nyago-d/muse-codex-pair/actions/workflows/ci.yml) は `main` への push とプルリクエストで、macOS 上の Node.js 22.18.0 と 26 系を使って型チェックと通常のテストを実行します。
+[GitHub Actions](https://github.com/nyago-d/muse-codex-pair/actions/workflows/ci.yml) は `main` への push とプルリクエストで、Linux の Node.js 22.18.0 と macOS（Intel）の Node.js 26 系で型チェックと通常のテストを実行します。
 
 ```sh
 npm run typecheck
