@@ -6,6 +6,7 @@ import { command, isCommand, isJoin } from './commands.ts'
 
 const hour = 60 * 60 * 1000
 const conversationGap = 60 * 1000
+const rulesVersion = 1
 
 export class Messages {
   parts = new Map<string, string>()
@@ -94,13 +95,18 @@ export class Room {
     return true
   }
 
-  accept(message: Message | undefined) {
+  needsRules() {
+    const s=this.state
+    return s.rulesVersion!==rulesVersion && s.outgoing?.rulesVersion!==rulesVersion && !s.queue.some(isJoin)
+  }
+
+  accept(message: Message | undefined, localJoin=false) {
     const s = this.state
     if (!message || s.seen.includes(message.id)) return false
     // Marked posts may echo even before the Link acknowledgement arrives.
     if (message.from==='user' && /^\[Codex(?: #[0-9a-f]{12})?\]/.test(message.text.trimStart())) return false
     if (s.queue.length>=100) throw new Error('未処理の発言が100件に達しました。')
-    if (message.from==='user') {
+    if (message.from==='user' && !localJoin) {
       delete s.musePaused
       delete s.museCalls
     }
@@ -131,11 +137,14 @@ export class Room {
       await this.ensureThread()
       const boundary=s.queue.findIndex(isCommand)
       let text
+      let announcesRules=false
       if (boundary===0) {
         text=await command(s,this.codex)
         const request=s.queue.shift()!
-        if (isJoin(request))
+        if (isJoin(request)) {
+          announcesRules=true
           text+='\nMuse、気づいたことがあればいつでも相談してください。話がまとまったら、確認やお礼の往復は省きましょう。'
+        }
       } else {
         const batch = s.queue.slice(0,boundary<0?8:Math.min(8,boundary))
         if (batch.every(m=>m.from==='muse') && !this.allowMuseCall(Date.now())) {
@@ -162,6 +171,7 @@ export class Room {
       if (text) {
         const notice=s.threadNotice ? '\n'+s.threadNotice : ''
         s.outgoing = {createdAt:new Date().toISOString(),body:'[Codex] '+text+notice}
+        if (announcesRules) s.outgoing.rulesVersion=rulesVersion
         delete s.threadNotice
       } else this.log('Codex は聞き手に回りました。')
       this.save()
@@ -178,6 +188,7 @@ export class Room {
     // A normalized echo may already be queued; discard it before the next turn.
     s.queue = s.queue.filter(m=>m.id!==ack.messageId)
     this.log('Codex 投稿済み '+new Date().toISOString())
+    if (s.outgoing.rulesVersion!==undefined) s.rulesVersion=s.outgoing.rulesVersion
     s.outgoing = null
     s.uncertain = false
     this.save()

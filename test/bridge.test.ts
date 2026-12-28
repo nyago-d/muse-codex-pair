@@ -185,11 +185,14 @@ test('Museだけの問い合わせが続くと聞き手のターンも数え、�
   const open=()=>make(async messages=>{calls.push(messages[0].id);return ''},load())
   let room=open()
   for (let i=0;i<6;i++) {
-    room.accept(muse(String(i)))
+    room.accept({...muse(String(i)),text:'そうですね。私も同意します。'})
     await room.step(()=>null)
   }
   assert.equal(calls.length,6)
   room=open()
+  room.accept(user('local-join','/codex join'),true)
+  await room.step(()=>({async sendMessage(){return {messageId:'join-ack'}}}))
+  assert.equal(room.state.musePaused,true)
   room.accept(muse('paused'))
   await room.step(()=>null)
   assert.equal(calls.length,6)
@@ -290,6 +293,7 @@ for (const accepted of [true,false]) {
 
 test('接続確認前に本文を転送しない。切断後の購読で重複と他室を除く',{timeout:5000},async()=>{
   const received: Message[]=[]
+  const notices:string[]=[]
   const room=make(async messages=>{
     received.push(...messages)
     if (received.length>=2) controller.abort()
@@ -299,7 +303,7 @@ test('接続確認前に本文を転送しない。切断後の購読で重複�
   let challenge='',connections=0
   const controller=new AbortController()
   const dial=async(): Promise<MuseTransport>=>({
-    vm:{id:'v'},close(){},async sendMessage(){throw Error('unexpected send')},
+    vm:{id:'v'},close(){},async sendMessage(text){notices.push(text);return {messageId:'notice'+notices.length}},
     async subscribe({sessionId}){
       assert.equal(sessionId,'side')
       const n=++connections
@@ -319,7 +323,33 @@ test('接続確認前に本文を転送しない。切断後の購読で重複�
     if(line.includes('\n')) challenge=line.split('\n').at(-1)!
   }})
   assert.equal(connections,2)
+  assert.equal(notices.length,1)
+  assert.match(notices[0],/確認やお礼の往復は省きましょう/)
+  assert.equal(room.needsRules(),false)
   assert.deepEqual(received.map(m=>m.text),['原文','Muse'])
+})
+
+test('既存の部屋ではルール更新時だけ案内し、再接続しても停止は維持する',{timeout:5000},async()=>{
+  const controller=new AbortController()
+  const room=make(async()=>{throw Error('unexpected ask')})
+  Object.assign(room.state,{thread:'old',threadWrite:false,rulesVersion:0,musePaused:true,museCalls:[Date.now()]})
+  let connections=0
+  const sent:string[]=[]
+  const dial=async(): Promise<MuseTransport>=>({
+    vm:{id:'v'},close(){},
+    async sendMessage(text){sent.push(text);return {messageId:'ack'+sent.length}},
+    async subscribe(){return {close(){},async *[Symbol.asyncIterator](){
+      connections++
+      yield evt('message.assistant',{message_id:'m'+connections,text:'同意します。'})
+      await sleep(40)
+      if (connections===2) controller.abort()
+    }}}
+  })
+  await live({room,dial,signal:controller.signal,delay:1,log(){}})
+  assert.equal(sent.length,1)
+  assert.equal(room.state.musePaused,true)
+  assert.equal(room.state.museCalls?.length,1)
+  assert.equal(room.needsRules(),false)
 })
 
 test('大きな delta 番号の後でも対象室の本人の確認だけを受け付ける',{timeout:3000},async()=>{
@@ -462,6 +492,7 @@ test('待機中は発言を渡さず、join と leave で参加を切り替え�
   assert.deepEqual(received,['参加中','再参加'])
   assert.equal(sent.length,2)
   assert.ok(sent.every(text=>text.includes('Codex が参加しました')))
+  assert.ok(sent.every(text=>text.includes('確認やお礼の往復は省きましょう')))
 })
 
 test('Macから呼び出した未確認の部屋は購読開始後に参加する',{timeout:3000},async()=>{

@@ -102,9 +102,10 @@ export async function live({room,dial,signal,log=console.log,delay=300,onVerifie
     },delay)
   }
   function announceJoin() {
-    if (!pendingJoin || !client || !s.verified || stopped) return
+    if (!joined || !client || !s.verified || stopped) return
+    if (!pendingJoin && !room.needsRules()) return
     pendingJoin=false
-    room.accept({id:'local-join-'+randomUUID(),from:'user',text:'/codex join'})
+    room.accept({id:'local-join-'+randomUUID(),from:'user',text:'/codex join'},true)
     pump()
   }
   onControl?.(()=>{
@@ -166,6 +167,7 @@ export async function live({room,dial,signal,log=console.log,delay=300,onVerifie
               s.seen.push(message.id)
               save()
               onVerified()
+              announceJoin()
               log(joined?'対象チャットを確認しました。ここから会話を共有します。Ctrl+C で停止します。':'対象チャットを確認しました。/codex join で参加できます。')
             } else {
               if (waitForJoin && message.from==='user') {
