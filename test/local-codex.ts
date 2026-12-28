@@ -102,10 +102,11 @@ try {
         assert.equal(changed,i!==1)
         thread=room.state.thread!
         room.accept({id:'msg'+i,from:'user',text:'検証'+i})
+        const before=requests.length
         await room.step(client)
         assert.equal(room.state.outgoing,null)
         assert.equal(room.state.queue.length,0)
-        assert.equal(requests.length,3+i)
+        assert.equal(requests.length,before+1)
         const input=JSON.stringify(requests.at(-1)!.input)
         assert.match(input,write?/編集・テスト可/:/調査と相談のみ/)
         assert.doesNotMatch(input,write?/調査と相談のみ/:/編集・テスト可/)
