@@ -5,6 +5,7 @@ import { loadCredentials, saveCredentials } from 'muse-client/credentials'
 import type { ChatStream, ChatEvent, MuseTransport } from './types.ts'
 import type { Room } from './room.ts'
 import { Messages } from './room.ts'
+import { isJoin } from './commands.ts'
 
 export async function connect(directory: string, vmId?: string | null) {
   return MuseClient.connect({
@@ -101,9 +102,10 @@ export async function live({room,dial,signal,log=console.log,delay=300,onVerifie
     },delay)
   }
   function announceJoin() {
-    if (!pendingJoin || !client || !s.verified || stopped) return
+    if (!joined || !client || !s.verified || stopped) return
+    if (!pendingJoin && !room.needsRules()) return
     pendingJoin=false
-    room.accept({id:'local-join-'+randomUUID(),from:'user',text:'/codex join'})
+    room.accept({id:'local-join-'+randomUUID(),from:'user',text:'/codex join'},true)
     pump()
   }
   onControl?.(()=>{
@@ -165,6 +167,7 @@ export async function live({room,dial,signal,log=console.log,delay=300,onVerifie
               s.seen.push(message.id)
               save()
               onVerified()
+              announceJoin()
               log(joined?'対象チャットを確認しました。ここから会話を共有します。Ctrl+C で停止します。':'対象チャットを確認しました。/codex join で参加できます。')
             } else {
               if (waitForJoin && message.from==='user') {
@@ -176,7 +179,7 @@ export async function live({room,dial,signal,log=console.log,delay=300,onVerifie
                   log('参加を終了しました。/codex join で再参加できます。')
                   continue
                 }
-                if (control==='/codex join') {
+                if (isJoin(message)) {
                   if (joined) continue
                   joined=true
                   log('Codex が参加しました。')

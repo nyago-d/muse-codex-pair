@@ -1,7 +1,12 @@
 import { transcriptText } from 'muse-client'
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
 import type { Message, RoomState, RoomStore, CodexSession, ChatEvent, MuseTransport } from './types.ts'
-import { command, isCommand } from './commands.ts'
+import { command, isCommand, isJoin } from './commands.ts'
+
+const hour = 60 * 60 * 1000
+const conversationGap = 60 * 1000
+const rulesVersion = 1
 
 export class Messages {
   parts = new Map<string, string>()
@@ -33,7 +38,7 @@ export class Messages {
 
 export function loadRoom(path: string, session: string, cwd: string): RoomStore {
   const state: RoomState = existsSync(path) ? JSON.parse(readFileSync(path,'utf8')) :
-    {session,cwd,thread:null,seen:[],queue:[],credits:0,verified:false,vm:null,device:null}
+    {session,cwd,thread:null,seen:[],queue:[],verified:false,vm:null,device:null}
   if (state.session !== session || state.cwd !== cwd) throw new Error('同じ部屋では元の作業フォルダを使ってください。')
   const save = () => {
     const tmp = path+'.tmp'
@@ -66,7 +71,7 @@ export class Room {
     if (replace) {
       const reason=s.threadWrite===undefined ? '以前の権限が未記録のため' : '権限が変更されたため'
       s.threadNotice=reason+'、新しいCodexスレッドを開始しました。以前の会話は引き継がれません。'
-      s.credits=0
+      delete s.lastReplyHash
       this.log(s.threadNotice)
     }
     s.thread=thread
@@ -74,12 +79,37 @@ export class Room {
     this.save()
   }
 
-  accept(message: Message | undefined) {
+  // Count model requests, including listen, rather than visible replies.
+  private allowMuseCall(now: number) {
+    const s=this.state
+    if (s.musePaused) return false
+    const calls=(s.museCalls ?? []).filter(time=>now-time<hour)
+    calls.push(now)
+    s.museCalls=calls
+    const recent=calls.slice(-6)
+    const consecutive=recent.length===6 && recent.every((time,i)=>i===0 || time-recent[i-1]<conversationGap)
+    if (consecutive || calls.length>=20) {
+      s.musePaused=true
+      this.log('Museからの問い合わせが続いたため、次のユーザー発言までCodexへの問い合わせを一時停止します。')
+    }
+    return true
+  }
+
+  needsRules() {
+    const s=this.state
+    return s.rulesVersion!==rulesVersion && s.outgoing?.rulesVersion!==rulesVersion && !s.queue.some(isJoin)
+  }
+
+  accept(message: Message | undefined, localJoin=false) {
     const s = this.state
     if (!message || s.seen.includes(message.id)) return false
     // Marked posts may echo even before the Link acknowledgement arrives.
     if (message.from==='user' && /^\[Codex(?: #[0-9a-f]{12})?\]/.test(message.text.trimStart())) return false
     if (s.queue.length>=100) throw new Error('未処理の発言が100件に達しました。')
+    if (message.from==='user' && !localJoin) {
+      delete s.musePaused
+      delete s.museCalls
+    }
     s.seen = [...s.seen.slice(-2047),message.id]
     s.queue.push(message)
     // Keep the ordering of intervening Muse observations when a human corrects a running turn.
@@ -89,8 +119,7 @@ export class Room {
         s.active += extra.length
         this.save()
         this.steering = this.codex.steer(extra).then(accepted=>{
-          if (accepted) s.credits=2
-          else s.active=(s.active ?? 0)-extra.length
+          if (!accepted) s.active=(s.active ?? 0)-extra.length
           this.save()
         })
         this.steering.catch(()=>{}) // handled at the turn boundary
@@ -108,26 +137,43 @@ export class Room {
       await this.ensureThread()
       const boundary=s.queue.findIndex(isCommand)
       let text
+      let announcesRules=false
       if (boundary===0) {
         text=await command(s,this.codex)
-        s.queue.shift()
+        const request=s.queue.shift()!
+        if (isJoin(request)) {
+          announcesRules=true
+          text+='\nMuse、気づいたことがあればいつでも相談してください。話がまとまったら、確認やお礼の往復は省きましょう。'
+        }
       } else {
         const batch = s.queue.slice(0,boundary<0?8:Math.min(8,boundary))
-        if (batch.some(m=>m.from==='user')) s.credits = 2
+        if (batch.every(m=>m.from==='muse') && !this.allowMuseCall(Date.now())) {
+          s.queue.splice(0,batch.length)
+          this.save()
+          return
+        }
         s.active = batch.length
         this.save()
         text = await this.codex.ask(batch,s.selection)
         await this.steering
         this.steering = null
-        s.queue.splice(0,s.active ?? 0)
+        const handled=s.queue.splice(0,s.active ?? 0)
         s.active = 0
+        if (handled.some(m=>m.from==='user')) delete s.lastReplyHash
+        if (text) {
+          const hash=createHash('sha256').update(text.normalize('NFKC').replace(/\s+/g,'')).digest('hex')
+          if (s.lastReplyHash===hash) {
+            this.log('同じ返答の再投稿を省略しました。')
+            text=''
+          } else s.lastReplyHash=hash
+        }
       }
-      if (text && (boundary===0 || s.credits > 0)) {
+      if (text) {
         const notice=s.threadNotice ? '\n'+s.threadNotice : ''
         s.outgoing = {createdAt:new Date().toISOString(),body:'[Codex] '+text+notice}
+        if (announcesRules) s.outgoing.rulesVersion=rulesVersion
         delete s.threadNotice
-        if (boundary!==0) s.credits--
-      } else this.log(text?'連続投稿を抑制しました。':'Codex は聞き手に回りました。')
+      } else this.log('Codex は聞き手に回りました。')
       this.save()
     }
     const link=client()
@@ -142,6 +188,7 @@ export class Room {
     // A normalized echo may already be queued; discard it before the next turn.
     s.queue = s.queue.filter(m=>m.id!==ack.messageId)
     this.log('Codex 投稿済み '+new Date().toISOString())
+    if (s.outgoing.rulesVersion!==undefined) s.rulesVersion=s.outgoing.rulesVersion
     s.outgoing = null
     s.uncertain = false
     this.save()

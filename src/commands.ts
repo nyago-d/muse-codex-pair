@@ -4,6 +4,10 @@ export function isCommand(m: Message) {
   return m.from==='user' && /^\/codex(?:\s|$)/i.test(m.text.trim())
 }
 
+export function isJoin(message: Message) {
+  return message.from==='user' && /^\/codex\s+join$/i.test(message.text.trim())
+}
+
 const help = [
   '/codex  現在の設定',
   '/codex join  購読中の部屋で離席後に再参加（常駐モード）',

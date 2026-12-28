@@ -66,6 +66,8 @@ try {
   assert.match(JSON.stringify(requests[1].input),/相談1/)
   assert.match(JSON.stringify(requests[1].input),/返信1/)
   assert.match(JSON.stringify(requests[1].input),/相談2/)
+  assert.match(JSON.stringify(requests[1].input),/Museから自発的に始めた相談/)
+  assert.match(JSON.stringify(requests[1].input),/同意・お礼・完了報告/)
   assert.equal(requests[1].reasoning.effort,'high')
   assert.equal(requests[1].model,'gpt-5.4')
   console.log('OK: 再起動後も前回の発言と返答を保持')

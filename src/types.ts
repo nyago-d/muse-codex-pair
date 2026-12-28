@@ -22,14 +22,17 @@ export interface RoomState {
   threadNotice?: string
   seen: string[]
   queue: Message[]
-  credits: number
+  lastReplyHash?: string
+  museCalls?: number[]
+  musePaused?: boolean
+  rulesVersion?: number
   verified?: boolean
   vm?: string | null
   device?: string | null
   selection?: ModelSelection
   original?: ModelSelection
   active?: number
-  outgoing?: { body: string; createdAt?: string; tag?: string } | null
+  outgoing?: { body: string; createdAt?: string; tag?: string; rulesVersion?: number } | null
   uncertain?: boolean
 }
 

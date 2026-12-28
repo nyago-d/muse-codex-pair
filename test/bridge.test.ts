@@ -18,7 +18,7 @@ const catalog=async()=>[
   {model:'first',choices:['low','medium'],effort:'low'},
   {model:'second',choices:['medium','high'],effort:'medium'}
 ]
-const make=(ask: CodexSession['ask']=async()=>'',store: RoomStore={state:{session:'side',seen:[],queue:[],verified:true,credits:0},save(){}})=>{
+const make=(ask: CodexSession['ask']=async()=>'',store: RoomStore={state:{session:'side',seen:[],queue:[],verified:true},save(){}})=>{
   const codex: CodexSession = {thread:null,async attach(id){return this.thread=id||'thread'},ask,async models(){return []},async steer(){return false}}
   return new Room({...store,codex,log(){}})
 }
@@ -166,7 +166,58 @@ test('送信確認前後に戻った投稿を本文とIDで抑制し、人の発
   assert.deepEqual(room.state.queue,[user('real','新しい条件')])
 })
 
-test('無限応答を抑え、次の人の発言から再び参加する',async()=>{
+test('Museから相談を始め、必要な間は会話を続け、合意後は黙って新しい相談に応じる',async()=>{
+  const answers=['原因は？','ログを見ましょう','この修正でよさそうです','','別件を確認します']
+  const room=make(async()=>answers.shift()!)
+  const sent:string[]=[]
+  const link={async sendMessage(body:string){sent.push(body);return {messageId:'ack'+sent.length}}}
+  for (const [i,text] of ['エラーが出ました','再現しました','ログを確認しました','了解です','もう一つ相談です'].entries()){
+    room.accept({...muse(String(i)),text})
+    await room.step(()=>link)
+  }
+  assert.deepEqual(sent,['[Codex] 原因は？','[Codex] ログを見ましょう','[Codex] この修正でよさそうです','[Codex] 別件を確認します'])
+})
+
+test('Museだけの問い合わせが続くと聞き手のターンも数え、再起動後も人の発言まで停止する',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'pair-muse-limit-'))
+  const load=()=>loadRoom(join(dir,'state.json'),'side',dir)
+  const calls: string[]=[]
+  const open=()=>make(async messages=>{calls.push(messages[0].id);return ''},load())
+  let room=open()
+  for (let i=0;i<6;i++) {
+    room.accept({...muse(String(i)),text:'そうですね。私も同意します。'})
+    await room.step(()=>null)
+  }
+  assert.equal(calls.length,6)
+  room=open()
+  room.accept(user('local-join','/codex join'),true)
+  await room.step(()=>({async sendMessage(){return {messageId:'join-ack'}}}))
+  assert.equal(room.state.musePaused,true)
+  room.accept(muse('paused'))
+  await room.step(()=>null)
+  assert.equal(calls.length,6)
+  assert.equal(room.state.queue.length,0)
+  room.accept(user('resume'))
+  await room.step(()=>null)
+  room.accept(muse('new'))
+  await room.step(()=>null)
+  assert.deepEqual(calls.slice(6),['resume','new'])
+})
+
+test('間隔が空いても1時間内のMuseの問い合わせが20回に達すると停止する',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:0})
+  let calls=0
+  const room=make(async()=>{calls++;return ''})
+  for (let i=0;i<21;i++) {
+    room.accept(muse(String(i)))
+    await room.step(()=>null)
+    t.mock.timers.tick(120000)
+  }
+  assert.equal(calls,20)
+  assert.equal(room.state.musePaused,true)
+})
+
+test('同じ返答の繰り返しを抑え、人の新しい発言には返事をする',async()=>{
   let count=0
   const room=make(async()=> '案')
   const link={async sendMessage(){return {messageId:'ack'+ ++count}}}
@@ -174,10 +225,10 @@ test('無限応答を抑え、次の人の発言から再び参加する',async(
     room.accept(m)
     await room.step(()=>link)
   }
-  assert.equal(count,2)
+  assert.equal(count,1)
   room.accept(user('4'))
   await room.step(()=>link)
-  assert.equal(count,3)
+  assert.equal(count,2)
 })
 
 test('送達不明の投稿は再起動時にも保留。skip は再送せず別の発言を保持',async()=>{
@@ -242,6 +293,7 @@ for (const accepted of [true,false]) {
 
 test('接続確認前に本文を転送しない。切断後の購読で重複と他室を除く',{timeout:5000},async()=>{
   const received: Message[]=[]
+  const notices:string[]=[]
   const room=make(async messages=>{
     received.push(...messages)
     if (received.length>=2) controller.abort()
@@ -251,7 +303,7 @@ test('接続確認前に本文を転送しない。切断後の購読で重複�
   let challenge='',connections=0
   const controller=new AbortController()
   const dial=async(): Promise<MuseTransport>=>({
-    vm:{id:'v'},close(){},async sendMessage(){throw Error('unexpected send')},
+    vm:{id:'v'},close(){},async sendMessage(text){notices.push(text);return {messageId:'notice'+notices.length}},
     async subscribe({sessionId}){
       assert.equal(sessionId,'side')
       const n=++connections
@@ -271,7 +323,33 @@ test('接続確認前に本文を転送しない。切断後の購読で重複�
     if(line.includes('\n')) challenge=line.split('\n').at(-1)!
   }})
   assert.equal(connections,2)
+  assert.equal(notices.length,1)
+  assert.match(notices[0],/確認やお礼の往復は省きましょう/)
+  assert.equal(room.needsRules(),false)
   assert.deepEqual(received.map(m=>m.text),['原文','Muse'])
+})
+
+test('既存の部屋ではルール更新時だけ案内し、再接続しても停止は維持する',{timeout:5000},async()=>{
+  const controller=new AbortController()
+  const room=make(async()=>{throw Error('unexpected ask')})
+  Object.assign(room.state,{thread:'old',threadWrite:false,rulesVersion:0,musePaused:true,museCalls:[Date.now()]})
+  let connections=0
+  const sent:string[]=[]
+  const dial=async(): Promise<MuseTransport>=>({
+    vm:{id:'v'},close(){},
+    async sendMessage(text){sent.push(text);return {messageId:'ack'+sent.length}},
+    async subscribe(){return {close(){},async *[Symbol.asyncIterator](){
+      connections++
+      yield evt('message.assistant',{message_id:'m'+connections,text:'同意します。'})
+      await sleep(40)
+      if (connections===2) controller.abort()
+    }}}
+  })
+  await live({room,dial,signal:controller.signal,delay:1,log(){}})
+  assert.equal(sent.length,1)
+  assert.equal(room.state.musePaused,true)
+  assert.equal(room.state.museCalls?.length,1)
+  assert.equal(room.needsRules(),false)
 })
 
 test('大きな delta 番号の後でも対象室の本人の確認だけを受け付ける',{timeout:3000},async()=>{
@@ -414,6 +492,7 @@ test('待機中は発言を渡さず、join と leave で参加を切り替え�
   assert.deepEqual(received,['参加中','再参加'])
   assert.equal(sent.length,2)
   assert.ok(sent.every(text=>text.includes('Codex が参加しました')))
+  assert.ok(sent.every(text=>text.includes('確認やお礼の往復は省きましょう')))
 })
 
 test('Macから呼び出した未確認の部屋は購読開始後に参加する',{timeout:3000},async()=>{
