@@ -16,13 +16,17 @@ concurrency:
 
 jobs:
   test:
-    name: macOS / Node.js ${{ matrix.node }}
-    runs-on: macos-latest
+    name: ${{ matrix.os }} / Node.js ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.18.0', '26.x']
+        include:
+          - os: ubuntu-latest
+            node: '22.18.0'
+          - os: macos-15-intel
+            node: '26.x'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,5 +39,5 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Verify Codex workspace-write on macOS
-        if: matrix.node == '26.x'
+        if: runner.os == 'macOS'
         run: npm exec --yes --package=@openai/codex@0.125.0 --call="npm run test:integration"
