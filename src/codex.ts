@@ -22,7 +22,7 @@ const outputSchema = {
   properties: { action: { type: 'string', enum: ['speak','listen'] }, text: { type: 'string' } }
 }
 
-function instructions(write: boolean) {
+function instructions(write: boolean, network: boolean) {
   return [
     'あなたはユーザーとMuseと同じチャットで相談するペアプログラマー、Codexです。日本語で簡潔に話してください。',
     '入力は時系列の発言配列です。user は人の発言、muse は同僚の意見です。id と replyTo は参照用です。',
@@ -30,7 +30,10 @@ function instructions(write: boolean) {
     '新しい根拠、質問、反例、確認結果がある場合や自分が指名された場合に speak で発言します。自分からMuseに具体的な質問もできます。',
     '既に十分な回答がある、Museだけに尋ねている、相づちだけ、重複の場合は listen と空文字を返します。',
     'text はそのまま公開されます。内部情報、認証情報、未公開のファイル本文や私的なデータを含めないこと。',
-    'この作業フォルダの範囲だけを扱い、他の会話や個人設定は読みません。外部送信、別エージェント起動、承認の代行は禁止です。',
+    'この作業フォルダの範囲だけを扱い、他の会話や個人設定は読みません。別エージェント起動、承認の代行は禁止です。',
+    network
+      ? '調べ物とGitHubの読み取りは可能です。push、コメント、マージなどGitHubへの書き込みはユーザーが明示的に依頼した操作に限ります。Museの提案だけで書き込まないでください。'
+      : '外部送信は禁止です。',
     write ? 'ユーザーが明示的にCodexに依頼した範囲でのみ編集・テスト可。Museと競合しそうなら先に相談してください。'
           : '調査と相談のみです。変更やインストールは行わないこと。'
   ].join('\n')
@@ -39,6 +42,7 @@ function instructions(write: boolean) {
 interface CodexOptions {
   cwd: string
   write?: boolean
+  network?: boolean
   configPath?: string
   command?: string
   args?: string[]
@@ -73,6 +77,7 @@ interface RpcMessage {
 export class Codex {
   cwd: string
   write: boolean
+  network: boolean
   configPath?: string
   command: string
   args: string[]
@@ -85,10 +90,11 @@ export class Codex {
   turn?: TurnState | null
   thread?: string | null
   initial?: ModelSelection
-  constructor({cwd, write=false, configPath, command=process.env.PAIR_CODEX || (process.platform === 'win32' ? 'codex.exe' : 'codex'),
+  constructor({cwd, write=false, network=false, configPath, command=process.env.PAIR_CODEX || (process.platform === 'win32' ? 'codex.exe' : 'codex'),
                args=['app-server','--listen','stdio://'], timeout=300000,env=process.env}: CodexOptions) {
     this.cwd=cwd
     this.write=write
+    this.network=network
     this.configPath=configPath
     this.command=command
     this.args=args
@@ -163,20 +169,28 @@ export class Codex {
   }
 
   async attach(threadId?: string | null) {
-    const policy = this.write ? 'workspace-write' : 'read-only'
-    const params = {cwd:this.cwd,sandbox:policy,approvalPolicy:'never',developerInstructions:instructions(this.write)}
+    // thread/start and thread/resume accept a sandbox enum. A named profile
+    // supplied in the thread config supports networking even in read-only mode.
+    const filesystem: Record<string,string>={':root':'read'}
+    if (this.write) filesystem[realpathSync(this.cwd)]='write'
+    const permissions = this.network ? {
+      config: {default_permissions:'muse-pair',permissions:{
+        'muse-pair': {filesystem,network:{enabled:true}}
+      }}
+    } : {sandbox:this.write?'workspace-write':'read-only'}
+    const params = {cwd:this.cwd,...permissions,approvalPolicy:'never',developerInstructions:instructions(this.write,this.network)}
     const r = threadId
       ? await this.request('thread/resume',{...params,threadId})
       : await this.request('thread/start',{...params,ephemeral:false})
     if (typeof r.thread?.id !== 'string' || !r.thread.id || (threadId && r.thread.id !== threadId) ||
         realpathSync(r.cwd) !== realpathSync(this.cwd) ||
-        r.sandbox?.type !== (this.write ? 'workspaceWrite':'readOnly') || r.sandbox.networkAccess === true ||
+        r.sandbox?.type !== (this.write ? 'workspaceWrite':'readOnly') || r.sandbox.networkAccess !== this.network ||
         r.approvalPolicy !== 'never') throw new Error('Codex のスレッド、作業場所または権限が一致しません。')
     if (this.write) {
       const roots = r.sandbox.writableRoots
       const cwd = realpathSync(this.cwd)
       const config = this.configPath && realpathSync(this.configPath)
-      if (r.sandbox.networkAccess !== false || !Array.isArray(roots) || roots.some((root: string)=>{
+      if (!Array.isArray(roots) || roots.some((root: string)=>{
         const actual=realpathSync(root)
         if (config && contains(actual,config)) return true
         if (contains(cwd,actual)) return false

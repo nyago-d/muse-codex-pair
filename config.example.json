@@ -1,4 +1,5 @@
 {
   "workspace": "/Users/yourname/muse-workspace",
-  "write": false
+  "write": false,
+  "network": false
 }

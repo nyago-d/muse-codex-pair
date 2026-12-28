@@ -79,6 +79,41 @@ test('権限が変わる場合だけ新しい指示でスレッドを開始し�
   assert.equal(logs.filter(line=>line.includes('権限が変更されたため')).length,2)
 })
 
+test('通信の変更時だけスレッドを切り替え、実際の権限が一致しない場合は拒否する',async()=>{
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'pair-network-')))
+  const load=()=>loadRoom(join(dir,'state.json'),'side',dir)
+  const store=load()
+  store.state.thread='old'
+  store.state.threadWrite=false
+  store.save()
+  for (const [i,network] of [false,true,true,false].entries()) {
+    const codex=new Codex({cwd:dir,network})
+    const old=load().state.thread
+    const change=i===1 || i===3
+    codex.request=async(method,params)=>{
+      assert.equal(method,change?'thread/start':'thread/resume')
+      assert.equal(params.threadId,change?undefined:old)
+      assert.match(String(params.developerInstructions),network?/GitHubの読み取り/:/外部送信は禁止/)
+      const id=change?'new-'+i:old
+      return {thread:{id},cwd:dir,approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:network}}
+    }
+    const room=new Room({...load(),codex,log(){}})
+    room.accept(user(String(i),'/codex join'))
+    await room.step(()=>({async sendMessage(body){
+      assert.ok(body.includes('通信 '+(network?'可':'不可')))
+      assert.equal(body.includes('以前の会話は引き継がれません'),change)
+      return {messageId:'ack'+i}
+    }}))
+    assert.equal(load().state.threadNetwork,network)
+    assert.equal(load().state.thread===old,!change)
+  }
+  for (const network of [false,true]) {
+    const codex=new Codex({cwd:dir,network})
+    codex.request=async()=>({thread:{id:'wrong'},cwd:dir,approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:!network}})
+    await assert.rejects(codex.attach(),/権限が一致しません/)
+  }
+})
+
 test('旧版の権限未記録スレッドは一度だけ作り直し、モデル設定を維持する',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'pair-legacy-'))
   const load=()=>loadRoom(join(dir,'state.json'),'side',dir)
@@ -411,6 +446,19 @@ test('常駐の編集は明示的な true のみ許可し、作業ルート内�
   assert.throws(()=>loadConfig(join(alias,'config.json')),/作業ルートの外/)
 })
 
+test('通信の既定値はオフで、作業ルート内の設定からは有効にできない',()=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'pair-net-config-')))
+  const path=join(root,'config.json')
+  for (const network of [undefined,false]) {
+    writeFileSync(path,JSON.stringify({workspace:root,network}))
+    assert.equal(loadConfig(path)?.network,false)
+  }
+  writeFileSync(path,JSON.stringify({workspace:root,network:'true'}))
+  assert.throws(()=>loadConfig(path),/true または false/)
+  writeFileSync(path,JSON.stringify({workspace:root,network:true}))
+  assert.throws(()=>loadConfig(path),/作業ルートの外/)
+})
+
 test('作業ルートの別名を解決し、ルート外を指す部屋のリンクは拒否する',()=>{
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'pair-root-')))
   const root=mkdtempSync(join(dir,'workspace-'))
@@ -433,18 +481,20 @@ test('doctor 用の設定確認は未設定、存在しないルート、書き�
   assert.ok(output.includes(dir))
   assert.match(output,/書き込み可能/)
   assert.match(output,/読み取り専用/)
+  assert.match(output,/通信 不可/)
 })
 
 test('参加投稿と /codex は現在の権限と作業フォルダを表示する',async()=>{
-  for (const write of [true,false]) {
+  for (const write of [true,false]) for (const network of [true,false]) {
     const room=make()
     room.state.cwd=tmpdir()
-    Object.assign(room.codex,{write,initial:{model:'first'}})
+    Object.assign(room.codex,{write,network,initial:{model:'first'}})
     for (const cmd of ['/codex join','/codex']) {
       room.accept(user(cmd,cmd))
       await room.step(()=>({async sendMessage(body){
         assert.ok(body.startsWith('[Codex] '))
         assert.ok(body.includes('権限 '+(write?'編集可能':'読み取り専用')))
+        assert.ok(body.includes('通信 '+(network?'可':'不可')))
         assert.ok(body.includes('作業フォルダ '+tmpdir()))
         return {messageId:'ack'+cmd}
       }}))

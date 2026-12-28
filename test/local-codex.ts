@@ -71,6 +71,19 @@ try {
   assert.equal(requests[1].reasoning.effort,'high')
   assert.equal(requests[1].model,'gpt-5.4')
   console.log('OK: 再起動後も前回の発言と返答を保持')
+  for (const write of [false,true]) {
+    const codex=new Codex({cwd,env,write,network:true,timeout:20000})
+    try {
+      await codex.open()
+      const id=await codex.attach()
+      await codex.ask([{id:'net',from:'user',text:'通信設定を確認'}])
+      const input=JSON.stringify(requests.at(-1)!.input)
+      assert.match(input,/GitHubの読み取り/)
+      assert.doesNotMatch(input,/外部送信は禁止/)
+      assert.equal(await codex.attach(id),id)
+      console.log('OK: 通信可 / '+(write?'編集可能':'読み取り専用')+' / 新規・再開')
+    } finally { codex.close() }
+  }
   if (process.platform==='darwin') {
     const load=()=>loadRoom(join(home,'room.json'),'side',cwd)
     const store=load()
@@ -91,10 +104,11 @@ try {
         assert.equal(changed,i!==1)
         thread=room.state.thread!
         room.accept({id:'msg'+i,from:'user',text:'検証'+i})
+        const before=requests.length
         await room.step(client)
         assert.equal(room.state.outgoing,null)
         assert.equal(room.state.queue.length,0)
-        assert.equal(requests.length,3+i)
+        assert.equal(requests.length,before+1)
         const input=JSON.stringify(requests.at(-1)!.input)
         assert.match(input,write?/編集・テスト可/:/調査と相談のみ/)
         assert.doesNotMatch(input,write?/調査と相談のみ/:/編集・テスト可/)
@@ -115,10 +129,11 @@ function checkMacSandbox(command: string) {
   const workspace=join(fixture,'workspace')
   mkdirSync(workspace)
   const path=join(fixture,'config.json')
-  const original=JSON.stringify({workspace,write:true})
+  const original=JSON.stringify({workspace,write:true,network:true})
   writeFileSync(path,original)
   const config=loadConfig(path)!
   assert.equal(config.write,true)
+  assert.equal(config.network,true)
   const room=prepareRoom(config.workspace,'side-test')
   const probe=spawnSync(command,[
     'sandbox','macos','--full-auto','--','/bin/sh','-c',
