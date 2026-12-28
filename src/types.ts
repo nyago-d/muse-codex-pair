@@ -23,6 +23,8 @@ export interface RoomState {
   seen: string[]
   queue: Message[]
   lastReplyHash?: string
+  museCalls?: number[]
+  musePaused?: boolean
   verified?: boolean
   vm?: string | null
   device?: string | null

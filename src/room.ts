@@ -4,6 +4,9 @@ import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
 import type { Message, RoomState, RoomStore, CodexSession, ChatEvent, MuseTransport } from './types.ts'
 import { command, isCommand } from './commands.ts'
 
+const hour = 60 * 60 * 1000
+const conversationGap = 60 * 1000
+
 export class Messages {
   parts = new Map<string, string>()
   session: string
@@ -75,12 +78,32 @@ export class Room {
     this.save()
   }
 
+  // Count model requests, including listen, rather than visible replies.
+  private allowMuseCall(now: number) {
+    const s=this.state
+    if (s.musePaused) return false
+    const calls=(s.museCalls ?? []).filter(time=>now-time<hour)
+    calls.push(now)
+    s.museCalls=calls
+    const recent=calls.slice(-6)
+    const consecutive=recent.length===6 && recent.every((time,i)=>i===0 || time-recent[i-1]<conversationGap)
+    if (consecutive || calls.length>=20) {
+      s.musePaused=true
+      this.log('Museからの問い合わせが続いたため、次のユーザー発言までCodexへの問い合わせを一時停止します。')
+    }
+    return true
+  }
+
   accept(message: Message | undefined) {
     const s = this.state
     if (!message || s.seen.includes(message.id)) return false
     // Marked posts may echo even before the Link acknowledgement arrives.
     if (message.from==='user' && /^\[Codex(?: #[0-9a-f]{12})?\]/.test(message.text.trimStart())) return false
     if (s.queue.length>=100) throw new Error('未処理の発言が100件に達しました。')
+    if (message.from==='user') {
+      delete s.musePaused
+      delete s.museCalls
+    }
     s.seen = [...s.seen.slice(-2047),message.id]
     s.queue.push(message)
     // Keep the ordering of intervening Muse observations when a human corrects a running turn.
@@ -113,6 +136,11 @@ export class Room {
         s.queue.shift()
       } else {
         const batch = s.queue.slice(0,boundary<0?8:Math.min(8,boundary))
+        if (batch.every(m=>m.from==='muse') && !this.allowMuseCall(Date.now())) {
+          s.queue.splice(0,batch.length)
+          this.save()
+          return
+        }
         s.active = batch.length
         this.save()
         text = await this.codex.ask(batch,s.selection)

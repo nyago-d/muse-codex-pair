@@ -178,6 +178,42 @@ test('Museから相談を始め、必要な間は会話を続け、合意後は�
   assert.deepEqual(sent,['[Codex] 原因は？','[Codex] ログを見ましょう','[Codex] この修正でよさそうです','[Codex] 別件を確認します'])
 })
 
+test('Museだけの問い合わせが続くと聞き手のターンも数え、再起動後も人の発言まで停止する',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'pair-muse-limit-'))
+  const load=()=>loadRoom(join(dir,'state.json'),'side',dir)
+  const calls: string[]=[]
+  const open=()=>make(async messages=>{calls.push(messages[0].id);return ''},load())
+  let room=open()
+  for (let i=0;i<6;i++) {
+    room.accept(muse(String(i)))
+    await room.step(()=>null)
+  }
+  assert.equal(calls.length,6)
+  room=open()
+  room.accept(muse('paused'))
+  await room.step(()=>null)
+  assert.equal(calls.length,6)
+  assert.equal(room.state.queue.length,0)
+  room.accept(user('resume'))
+  await room.step(()=>null)
+  room.accept(muse('new'))
+  await room.step(()=>null)
+  assert.deepEqual(calls.slice(6),['resume','new'])
+})
+
+test('間隔が空いても1時間内のMuseの問い合わせが20回に達すると停止する',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:0})
+  let calls=0
+  const room=make(async()=>{calls++;return ''})
+  for (let i=0;i<21;i++) {
+    room.accept(muse(String(i)))
+    await room.step(()=>null)
+    t.mock.timers.tick(120000)
+  }
+  assert.equal(calls,20)
+  assert.equal(room.state.musePaused,true)
+})
+
 test('同じ返答の繰り返しを抑え、人の新しい発言には返事をする',async()=>{
   let count=0
   const room=make(async()=> '案')
