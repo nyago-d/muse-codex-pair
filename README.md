@@ -203,7 +203,9 @@ npm start
 
 ## 開発・テスト
 
-[GitHub Actions](https://github.com/nyago-d/muse-codex-pair/actions/workflows/ci.yml) は `main` への push とプルリクエストで、まず Linux の Node.js 22.18.0 で型チェックと通常のテストを実行します。成功したら macOS の Node.js 26 系で同じ検証と結合テストを実行します。Markdown と docs/ だけの変更では macOS を省略します。手動実行では両方を検証します。
+[GitHub Actions](https://github.com/nyago-d/muse-codex-pair/actions/workflows/ci.yml) は `main` への push とプルリクエストで、Linux の Node.js 22.18.0 を使って型チェック、通常テスト、Codex の結合テストを実行します。
+
+macOS の検証は手動で実行できます。GitHub の Actions → CI → Run workflow で対象のブランチを選びます。Linux の検証が通ると、macOS の Node.js 26 系でも同じテストを実行します。権限やペアリング周りを変更したときに利用してください。Bluetooth の実機ペアリングは手元の Mac で確認します。
 
 ```sh
 npm run typecheck
@@ -211,7 +213,7 @@ npm test
 npm run test:integration
 ```
 
-`npm run test:integration` はインストール済みの Codex App Server とローカルの模擬モデルを使い、スレッドの継続を確認します。macOS では権限変更時の新しいスレッドと指示文、サンドボックスによる設定ファイルの保護も検証します。CI の Node.js 26 系でこの結合テストを実行します。
+`npm run test:integration` はインストール済みの Codex App Server とローカルの模擬モデルを使い、スレッドの継続を確認します。macOS では権限変更時の新しいスレッドと指示文、サンドボックスによる設定ファイルの保護も検証します。
 
 ## 依存関係
 
