@@ -1,4 +1,5 @@
 import { transcriptText } from 'muse-client'
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
 import type { Message, RoomState, RoomStore, CodexSession, ChatEvent, MuseTransport } from './types.ts'
 import { command, isCommand } from './commands.ts'
@@ -33,7 +34,7 @@ export class Messages {
 
 export function loadRoom(path: string, session: string, cwd: string): RoomStore {
   const state: RoomState = existsSync(path) ? JSON.parse(readFileSync(path,'utf8')) :
-    {session,cwd,thread:null,seen:[],queue:[],credits:0,verified:false,vm:null,device:null}
+    {session,cwd,thread:null,seen:[],queue:[],verified:false,vm:null,device:null}
   if (state.session !== session || state.cwd !== cwd) throw new Error('同じ部屋では元の作業フォルダを使ってください。')
   const save = () => {
     const tmp = path+'.tmp'
@@ -66,7 +67,7 @@ export class Room {
     if (replace) {
       const reason=s.threadWrite===undefined ? '以前の権限が未記録のため' : '権限が変更されたため'
       s.threadNotice=reason+'、新しいCodexスレッドを開始しました。以前の会話は引き継がれません。'
-      s.credits=0
+      delete s.lastReplyHash
       this.log(s.threadNotice)
     }
     s.thread=thread
@@ -89,8 +90,7 @@ export class Room {
         s.active += extra.length
         this.save()
         this.steering = this.codex.steer(extra).then(accepted=>{
-          if (accepted) s.credits=2
-          else s.active=(s.active ?? 0)-extra.length
+          if (!accepted) s.active=(s.active ?? 0)-extra.length
           this.save()
         })
         this.steering.catch(()=>{}) // handled at the turn boundary
@@ -113,21 +113,27 @@ export class Room {
         s.queue.shift()
       } else {
         const batch = s.queue.slice(0,boundary<0?8:Math.min(8,boundary))
-        if (batch.some(m=>m.from==='user')) s.credits = 2
         s.active = batch.length
         this.save()
         text = await this.codex.ask(batch,s.selection)
         await this.steering
         this.steering = null
-        s.queue.splice(0,s.active ?? 0)
+        const handled=s.queue.splice(0,s.active ?? 0)
         s.active = 0
+        if (handled.some(m=>m.from==='user')) delete s.lastReplyHash
+        if (text) {
+          const hash=createHash('sha256').update(text.normalize('NFKC').replace(/\s+/g,'')).digest('hex')
+          if (s.lastReplyHash===hash) {
+            this.log('同じ返答の再投稿を省略しました。')
+            text=''
+          } else s.lastReplyHash=hash
+        }
       }
-      if (text && (boundary===0 || s.credits > 0)) {
+      if (text) {
         const notice=s.threadNotice ? '\n'+s.threadNotice : ''
         s.outgoing = {createdAt:new Date().toISOString(),body:'[Codex] '+text+notice}
         delete s.threadNotice
-        if (boundary!==0) s.credits--
-      } else this.log(text?'連続投稿を抑制しました。':'Codex は聞き手に回りました。')
+      } else this.log('Codex は聞き手に回りました。')
       this.save()
     }
     const link=client()

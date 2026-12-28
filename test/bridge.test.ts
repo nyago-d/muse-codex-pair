@@ -18,7 +18,7 @@ const catalog=async()=>[
   {model:'first',choices:['low','medium'],effort:'low'},
   {model:'second',choices:['medium','high'],effort:'medium'}
 ]
-const make=(ask: CodexSession['ask']=async()=>'',store: RoomStore={state:{session:'side',seen:[],queue:[],verified:true,credits:0},save(){}})=>{
+const make=(ask: CodexSession['ask']=async()=>'',store: RoomStore={state:{session:'side',seen:[],queue:[],verified:true},save(){}})=>{
   const codex: CodexSession = {thread:null,async attach(id){return this.thread=id||'thread'},ask,async models(){return []},async steer(){return false}}
   return new Room({...store,codex,log(){}})
 }
@@ -166,7 +166,19 @@ test('送信確認前後に戻った投稿を本文とIDで抑制し、人の発
   assert.deepEqual(room.state.queue,[user('real','新しい条件')])
 })
 
-test('無限応答を抑え、次の人の発言から再び参加する',async()=>{
+test('Museから相談を始め、必要な間は会話を続け、合意後は黙って新しい相談に応じる',async()=>{
+  const answers=['原因は？','ログを見ましょう','この修正でよさそうです','','別件を確認します']
+  const room=make(async()=>answers.shift()!)
+  const sent:string[]=[]
+  const link={async sendMessage(body:string){sent.push(body);return {messageId:'ack'+sent.length}}}
+  for (const [i,text] of ['エラーが出ました','再現しました','ログを確認しました','了解です','もう一つ相談です'].entries()){
+    room.accept({...muse(String(i)),text})
+    await room.step(()=>link)
+  }
+  assert.deepEqual(sent,['[Codex] 原因は？','[Codex] ログを見ましょう','[Codex] この修正でよさそうです','[Codex] 別件を確認します'])
+})
+
+test('同じ返答の繰り返しを抑え、人の新しい発言には返事をする',async()=>{
   let count=0
   const room=make(async()=> '案')
   const link={async sendMessage(){return {messageId:'ack'+ ++count}}}
@@ -174,10 +186,10 @@ test('無限応答を抑え、次の人の発言から再び参加する',async(
     room.accept(m)
     await room.step(()=>link)
   }
-  assert.equal(count,2)
+  assert.equal(count,1)
   room.accept(user('4'))
   await room.step(()=>link)
-  assert.equal(count,3)
+  assert.equal(count,2)
 })
 
 test('送達不明の投稿は再起動時にも保留。skip は再送せず別の発言を保持',async()=>{

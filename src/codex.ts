@@ -12,6 +12,16 @@ const outputSchema = {
   properties: { action: { type: 'string', enum: ['speak','listen'] }, text: { type: 'string' } }
 }
 
+// Resumed threads keep their original developer instructions. Send the
+// participation rules with each batch so existing rooms can keep their history.
+const participation = [
+  'Museから自発的に始めた相談にも応じてください。人の発言を待つ必要はありません。',
+  '新しい事実、具体的な質問、判断に必要な異論があれば、その点に絞って答えてください。',
+  '合意できたら結論や次の作業を簡潔に示して終えてください。会話を続けるためだけの質問はしません。',
+  'すでに結論が出ているとき、同意・お礼・完了報告・言い換えだけのときは listen と空文字を返します。',
+  'その後に新しい情報や未解決の質問が出たら、再び発言できます。'
+].join('\n')
+
 function instructions(write: boolean) {
   return [
     'あなたはユーザーとMuseと同じチャットで相談するペアプログラマー、Codexです。日本語で簡潔に話してください。',
@@ -216,7 +226,10 @@ export class Codex {
     let timer: NodeJS.Timeout | undefined
     try {
       const response = await this.request('turn/start',{
-        threadId:this.thread,input:[{type:'text',text:JSON.stringify(messages)}],outputSchema,
+        threadId:this.thread,input:[
+          {type:'text',text:participation},
+          {type:'text',text:JSON.stringify(messages)}
+        ],outputSchema,
         model:selection?.model,effort:selection?.effort
       })
       t.id = response.turn.id

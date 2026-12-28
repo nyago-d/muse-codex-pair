@@ -22,7 +22,7 @@ export interface RoomState {
   threadNotice?: string
   seen: string[]
   queue: Message[]
-  credits: number
+  lastReplyHash?: string
   verified?: boolean
   vm?: string | null
   device?: string | null
