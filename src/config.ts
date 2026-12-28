@@ -11,6 +11,7 @@ export interface RoomConfig {
 export interface BridgeConfig {
   workspace: string
   write: boolean
+  network: boolean
 }
 
 export function contains(root: string, path: string) {
@@ -18,16 +19,16 @@ export function contains(root: string, path: string) {
   return child==='' || (child!=='..' && !child.startsWith('..'+sep) && !isAbsolute(child))
 }
 
-function checkWriteConfig(path: string, workspace: string) {
+function checkPermissionConfig(path: string, workspace: string) {
   const file=realpathSync(path)
   const location=join(realpathSync(dirname(path)),basename(path))
   if (contains(workspace,file) || contains(workspace,location))
-    throw new Error('編集を許可する設定ファイルは作業ルートの外に置いてください。')
+    throw new Error('編集や通信を許可する設定ファイルは作業ルートの外に置いてください。')
   if (statSync(file).nlink>1)
-    throw new Error('編集を許可する設定ファイルにハードリンクは使えません。')
+    throw new Error('編集や通信を許可する設定ファイルにハードリンクは使えません。')
   // Codex workspace-write also allows writes to temporary directories.
   if (process.platform==='darwin' && [tmpdir(),'/tmp'].some(root=>contains(realpathSync(root),file)))
-    throw new Error('編集を許可する設定ファイルは一時フォルダの外に置いてください。')
+    throw new Error('編集や通信を許可する設定ファイルは一時フォルダの外に置いてください。')
 }
 
 export function validSession(session: string) {
@@ -43,10 +44,13 @@ export function loadConfig(path: string, cliWrite=false): BridgeConfig | undefin
   if ('write' in raw && typeof raw.write!=='boolean')
     throw new Error('設定ファイルの write には true または false を指定してください。')
   const write='write' in raw && raw.write===true
+  if ('network' in raw && typeof raw.network!=='boolean')
+    throw new Error('設定ファイルの network には true または false を指定してください。')
+  const network='network' in raw && raw.network===true
   const workspace = realpathSync(resolve(raw.workspace))
   if (!statSync(workspace).isDirectory()) throw new Error('作業ルートを確認してください。')
-  if (write || cliWrite) checkWriteConfig(path,workspace)
-  return {workspace,write}
+  if (write || cliWrite || network) checkPermissionConfig(path,workspace)
+  return {workspace,write,network}
 }
 
 export function prepareRoom(workspace: string, session: string): RoomConfig {
@@ -70,7 +74,7 @@ export function inspectConfig(path: string) {
   try {
     const config=loadConfig(path)!
     workspace=config.workspace
-    lines.push('Codex の常駐設定 '+(config.write?'編集可能（全室）':'読み取り専用'))
+    lines.push('Codex の常駐設定 '+(config.write?'編集可能（全室）':'読み取り専用')+' / 通信 '+(config.network?'可':'不可'))
   } catch (error) {
     const cause=error as NodeJS.ErrnoException
     const reason=cause.code==='ENOENT'?cause.path+' が存在しません':cause instanceof SyntaxError?'JSONの形式が不正です':cause.message

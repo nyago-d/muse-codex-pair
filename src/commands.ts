@@ -18,7 +18,7 @@ export async function command(s: RoomState, codex: CodexSession) {
   const text = s.queue[0].text.trim()
   const [,op='status',arg,level,extra] = text.split(/\s+/)
   if (extra || /[\r\n]/.test(text)) return help
-  const access = '権限 '+(codex.write?'編集可能':'読み取り専用')+'\n作業フォルダ '+(s.cwd ?? '未設定')
+  const access = '権限 '+(codex.write?'編集可能':'読み取り専用')+' / 通信 '+(codex.network?'可':'不可')+'\n作業フォルダ '+(s.cwd ?? '未設定')
   if (op==='join' && !arg) return 'Codex が参加しました。相談を始めましょう。\n'+access
   const current = s.selection ?? codex.initial
   if (!current) throw new Error('Codex の初期設定を取得できません。')

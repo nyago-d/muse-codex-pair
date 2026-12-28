@@ -19,6 +19,7 @@ export interface RoomState {
   cwd?: string
   thread?: string | null
   threadWrite?: boolean
+  threadNetwork?: boolean
   threadNotice?: string
   seen: string[]
   queue: Message[]
@@ -40,6 +41,7 @@ export interface RoomStore {
 
 export interface CodexSession {
   readonly write?: boolean
+  readonly network?: boolean
   thread?: string | null
   turn?: { id?: string } | null
   initial?: ModelSelection

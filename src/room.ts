@@ -60,7 +60,9 @@ export class Room {
     if (this.codex.thread) return
     const s=this.state
     const write=this.codex.write===true
-    const replace=!!s.thread && s.threadWrite!==write
+    const network=this.codex.network===true
+    // Older bridge versions always disabled network access.
+    const replace=!!s.thread && (s.threadWrite!==write || (s.threadNetwork ?? false)!==network)
     const thread=await this.codex.attach(replace ? null : s.thread)
     if (!thread) throw new Error('Codex のスレッドを取得できません。')
     if (replace) {
@@ -71,6 +73,7 @@ export class Room {
     }
     s.thread=thread
     s.threadWrite=write
+    s.threadNetwork=network
     this.save()
   }
 
